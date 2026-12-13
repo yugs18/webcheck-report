@@ -1,0 +1,5 @@
+# Operations
+
+Run migrations, web and dispatcher from matching releases. One worker loop suffices. `docker compose ps`, `docker compose logs --tail=60 worker`, `docker compose restart worker` for the base stack; include both compose files for overridden staging. Monitor readiness, DB space, job age, CPU, memory, heartbeat and failed mail. Keep the application secret constant across processes. To rotate: stop work, replace secrets in the manager, update database role separately, invalidate old sessions and links, restart, test. A new Postgres environment variable alone does not reset a persisted role. Use `python manage.py changepassword studio` for operator recovery. Record changes outside the app.
+
+Run `python manage.py clearsessions` and [retention](PRIVACY.md) under operator supervision. Use [recovery procedure](BACKUP_RESTORE.md) and verify staging before cutover. Use a current OS, architecture-appropriate image, restricted firewall and designated DNS resolver. Disable public access on suspected compromise.

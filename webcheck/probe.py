@@ -179,6 +179,8 @@ class Probe:
         expiry = ssl.cert_time_to_seconds(str(cert["notAfter"]))
         self.data["tls"] = {
             "verified": True,
+            "issuer": str(cert.get("issuer", ""))[:240],
+            "valid_from": str(cert.get("notBefore", "")),
             "protocol": sock.version(),
             "expires": datetime.fromtimestamp(expiry, UTC).isoformat(),
             "days": int((expiry - time.time()) // 86400),
@@ -220,13 +222,26 @@ class Probe:
             raise HTTPException("Invalid length")
         if self.headers.get("transfer-encoding", "chunked").lower() != "chunked":
             raise HTTPException("Unsupported transfer")
+        self.data["response"] = {
+            key: self.headers[key][:100]
+            for key in (
+                "content-type",
+                "content-length",
+                "content-encoding",
+                "cache-control",
+            )
+            if key in self.headers
+        }
         if (
             response.status == 200
             and response.headers.get_content_type() == "text/html"
             and "content-type" in self.headers
             and self.headers.get("content-encoding", "identity").lower() == "identity"
         ):
+            tick = time.perf_counter()
             body = response.read(LIMIT + 1)
+            self.data["sample_seconds"] = round(time.perf_counter() - tick, 5)
+            self.data["sample_bytes"] = min(len(body), LIMIT)
             if (
                 len(body) < int(self.headers.get("content-length", "0"))
                 and len(body) <= LIMIT

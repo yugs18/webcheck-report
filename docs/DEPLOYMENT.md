@@ -1,25 +1,26 @@
-# Linux operating guide
+# Isolated staging first
 
-Use the [README](../README.md) for local setup. No public deployment is approved. For **isolated staging** prepare a nonroot account with read-only application source, a private local state directory outside the source tree, supported CPython 3.13, updated OpenSSL/CA roots and a nominated resolver. Do not use NFS for SQLite/flock. Back up the DB before migrations. Use a secret manager for a persistent random WEBCHECK_SECRET (at least 50 characters); never commit or log it. Set WEBCHECK_HOST to the exact externally served DNS name without scheme or port.
+No live release approved. Use [local startup](LOCAL_DEVELOPMENT.md) during development. For a Linux staging host install Docker Engine and recent Compose supporting `!override`. Restrict the host firewall to operator access while testing. Only publish 80/443 to the trusted edge. Point your domain at the host and ensure Caddy can issue a certificate. Review [worker isolation](WORKER_ISOLATION.md) and [security](SECURITY.md).
 
 ```bash
 umask 077
-unset WEBCHECK_LOCAL
-: "${WEBCHECK_SECRET:?inject via service manager}" "${WEBCHECK_HOST:?set staging host}"
-export WEBCHECK_DB=/var/lib/webcheck/agency.sqlite3
-python3.13 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pip check
-python manage.py check --deploy
-python manage.py migrate --noinput
-python manage.py createagency studio
-# Separate managed processes with the environment above, from the app root:
-gunicorn --workers 2 --timeout 30 --bind 127.0.0.1:8000 agency.wsgi:application
-# Separate service, only once the isolation and egress gates below are satisfied:
-python manage.py scanworker
+cp -n .env.example .env
+# Fill distinct random credentials and hostname privately, see CONFIGURATION.md.
+docker compose config --quiet
+docker compose build
+docker compose up -d
+docker compose ps
+docker compose exec web python -VV
+docker compose exec web python manage.py check --deploy
+docker compose exec web python manage.py createagency studio
+docker compose logs --tail=50 worker
 ```
 
-Configure a local TLS reverse proxy as the only route to Gunicorn. Reject unexpected hosts, overwrite forwarded scheme headers (set X-Forwarded-Proto to https on TLS), preserve Host, enforce request-size and time limits, never trust arbitrary forwarding headers, and keep Gunicorn's forwarded trust restricted to the proxy. Require HTTPS (including sign-in), no CORS or shared caching. Test redirects, CSRF, strict secure cookies, logout and cross-owner denial through that edge. Set service restart and cgroup limits. Protect SQLite, sidecars, logs, backups and lock directory from other users. Schedule `python manage.py clearsessions` and a reviewed retention policy; back up via SQLite's online backup API and test restoration offline. On rollback stop web/worker, restore the matching backup and code, then recheck migrations.
+This base configuration intentionally denies normal external scan connectivity. Verify migrations, login, cookies, CSRF and worker heartbeat. The default Postgres init script applies only on a fresh volume. Never supply an existing live volume as a test. Use a separate staging domain, database and credentials. Before enabling actual outbound reviews, provision and verify external egress and network separation independently. Set WEBCHECK_FILTERED_NETWORK to the tested network in the secure deployment environment. Only in that environment:
 
-**Before customer work:** implement the OS/runner separation in SECURITY.md. Enforce and test [egress restrictions](security/SECURITY_DEPLOYMENT.md) with IPv4 and IPv6 and an authorized staging target. Record results outside this repository. Only then use `python manage.py permit studio "$SITE"` after verifying ownership. `python manage.py scanworker --once` dispatches at most one queued job; do not run alongside another worker. Jobs stuck running are marked interrupted at startup. Use `python manage.py changepassword studio` for operator-assisted reset. Do not pass passwords on the command line.
+```bash
+docker compose -f compose.yaml -f compose.production.yaml config --quiet
+docker compose -f compose.yaml -f compose.production.yaml up -d --build
+```
+
+Run operator-authorized staging checks and [release gates](RELEASE_CHECKLIST.md) before pilot. No runtime Docker evidence yet. Never enable unrestricted outbound traffic as a workaround. For upgrades: back up, drain jobs, stop writers, build and verify pinned revision, run migrations once, smoke-test. For rollback stop services, restore to a new DB, check with matching old revision before redirecting traffic. Preserve original volumes and archives. Never `down -v` on customer data.

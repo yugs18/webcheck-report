@@ -1,0 +1,5 @@
+# Data handling
+
+Stored: identities, agency branding, website URLs and notes, DNS proof challenges, selected page evidence, summary and usage. Avoid paths or notes containing secrets. Do not store browser captures in the hosted product. Do not log request bodies, session data, share codes or reset URLs. Restrict local development mail and reports. Team invitation codes expire after 48 hours. Owner Settings exports NDJSON (agency fields, websites, checks, usage; not a disaster backup). Deletion requires current password and DELETE, removal of members and no queued/running work. Deleted member accounts are not reassigned automatically. Removing a website also removes its jobs and shares.
+
+`python manage.py cleanup` previews expired invitations/shares and old rate counters. Optional `--history-days 180` includes old terminal jobs. `--apply` commits deletion, including dependent shares. Back up first. Usage, inactive accounts, logs and offsite backups need separate retention policies. Agree authorized scope, retention, privacy terms, acceptable use and incident notices before onboarding; obtain legal review. No claim of compliance.

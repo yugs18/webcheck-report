@@ -18,8 +18,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from webcheck.models import CheckResult  # type: ignore
-from webcheck.url_validator import validate_url  # type: ignore
+from webcheck.models import CheckResult
+from webcheck.url_validator import validate_url
 
 # Use a stable identifier for outbound requests so servers can recognize the
 # tool if they log incoming traffic. Keeping this constant centralized makes it
@@ -314,7 +314,9 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         # Connect the raw TCP socket first to the approved IP address, then wrap
         # it in TLS. This ensures the certificate validation still uses the real
         # hostname while the transport path remains pinned to the approved IP.
+        before = time.perf_counter_ns()
         raw_socket = connect_to_address(self._address_info, self.timeout)
+        self.tcp_seconds = (time.perf_counter_ns() - before) / 1e9
         try:
             self.sock = self._tls_context.wrap_socket(
                 raw_socket,
@@ -512,7 +514,14 @@ def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
         if probe:
             connection.response_class = probe.response_class
         try:
+            tick = time.perf_counter_ns()
             connection.connect()
+            if probe:
+                elapsed = (time.perf_counter_ns() - tick) / 1e9
+                tcp = getattr(connection, "tcp_seconds", elapsed)
+                probe.data["tcp_seconds"] = round(tcp, 5)
+                if tls_context:
+                    probe.data["tls_seconds"] = round(elapsed - tcp, 5)
             if probe and tls_context:
                 probe.certificate(connection.sock)
         except ssl.SSLError as error:
@@ -530,6 +539,7 @@ def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
             remaining = _remaining_timeout(deadline)
             connection.sock.settimeout(remaining)
 
+            tick = time.perf_counter_ns()
             connection.request("GET", request_target, headers=headers)
 
             remaining = _remaining_timeout(deadline)
@@ -542,6 +552,9 @@ def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
                 # raises TimeoutError.
                 _remaining_timeout(deadline)
                 if probe:
+                    probe.data["request_to_headers_seconds"] = round(
+                        (time.perf_counter_ns() - tick) / 1e9, 5
+                    )
                     probe.inspect(response)
                     _remaining_timeout(deadline)
                 return {

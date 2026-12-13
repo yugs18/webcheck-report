@@ -1,16 +1,21 @@
-# Reproducing verification
+# Reproduce test gates
 
-Use a clean Linux Git checkout (secret scanning enumerates tracked files), Python 3.13 and an isolated test environment, never a live database.
+Use a clean private Git checkout and isolated test databases. Never point tests at customer settings or a pre-existing test database. Use Python 3.14.11, Linux.
 
 ```bash
-python3.13 -m venv .venv
+uv sync --frozen --group browser
 . .venv/bin/activate
-python -m pip install -r requirements.txt -r requirements-dev.txt
 bash scripts/verify.sh
+# Separate test cluster with peer authentication and database creation rights:
+export PGHOST=/var/run/postgresql PGDATABASE=webcheck_ci WEBCHECK_LOCAL=1
+export WEBCHECK_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(64))')"
+createdb webcheck_ci
+python manage.py migrate --noinput
+bash scripts/verify.sh
+python -m playwright install chromium --only-shell
+python manage.py test agency.browser
 ```
 
-The script generates an ephemeral Django key, checks migration drift and deployment settings, runs `python -m unittest discover -s tests -v` and `python manage.py test agency -v 2` under combined statement coverage, then Ruff, mypy, Bandit, detect-secrets and pip-audit. Tests use only controlled data, mock resolvers, isolated SQLite and loopback TLS. Installation and the PyPI advisory lookup require network. Individual Django commands require the environment in README. CI targets current patch releases of Python 3.12, 3.13 and 3.14. A ZIP without `.git` can run tests but is not a substitute for the tracked-file check.
+Use `python -m unittest discover -s tests` for the scanner and `python manage.py test agency` for Django. Plain `manage.py test` does not replace the scanner command. Postgres run exercises real concurrent quota/claim requests; SQLite checks IMMEDIATE policy. Both use disposable Django databases. Browser suite creates its own test users, substitutes DNS TXT and a local HTTPS route, explicitly trusts the fixture CA and clears target cooldown between two test jobs. It exercises the Django queue and assessment logic in-process; separate tests cover subprocess, Unix relay and termination. No external target tested. Never reuse public fixture keys. Renew them and fixture fingerprints before October 24, 2027.
 
-Coverage floor 80%; excludes migrations, Django tests and WSGI. The child is exercised by subprocess tests but its lines are not traced in parent coverage. Mypy checks untyped function bodies, ignoring missing library stubs; not full Django model typing. Bandit fails Medium and higher; low warnings reviewed manually. pip-audit checks the explicit Linux runtime set without re-resolving; development tools and OS packages are outside that result. detect-secrets is offline, current tracked tree only; accept only the two SHA256-pinned test keys. pypdf independently reads output and checks literal text. Existing unittest infrastructure is retained rather than adding another runner.
-
-`test_assessment` covers the review and a routed loopback HTTPS child, not live public egress. `agency.tests` covers session, isolation, limits, upload, job transitions and exports. Original test assertions retained. `PUBLIC_HTTP` in test_http_client used port 443 for a port-80 HTTP request; correcting the fixture to 80 restores the late-response test after enforcing tuple consistency. Original imports tidied by Ruff. Refresh local TLS fixtures and hashes before expiry.
+Statement coverage across application packages; migrations, WSGI glue and test modules including browser harness excluded. No branch measurement or subprocess tracing. CI floor 80%, goal 90%. Ruff configured rule families and mypy with missing third-party stubs ignored. Bandit Medium+ gate, detect-secrets offline tracked tree with pinned test keys, pip-audit on installed environment (needs internet). CI pins Actions, tests 3.14 first plus 3.12/13; remote runs unverified. ZIP users can run tests independently, but verification script needs tracked Git files.

@@ -13,7 +13,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from webcheck.models import CheckResult, Report  # type: ignore
+from webcheck.models import CheckResult, Report
 
 
 def create_report(result: CheckResult) -> Report:

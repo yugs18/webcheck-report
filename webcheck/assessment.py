@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
+from .evidence import indicators
 from .http_client import check_url
 from .probe import Probe, target
 
@@ -209,6 +210,8 @@ def assess(url: str) -> dict:
     def add(name, evidence, fix="", severity="Informational", state="pass"):
         rows.append(
             dict(
+                id=name.lower().replace(" ", "-")
+                + (str(hop) if name == "Verified TLS" else ""),
                 name=name,
                 explanation=MEANING[name],
                 evidence=str(evidence)[:240],
@@ -319,8 +322,8 @@ def assess(url: str) -> dict:
                 "Page metadata",
                 "HTML head unavailable, encoded or incomplete",
                 "Inspect the original HTML manually.",
-                "Low",
-                "warning",
+                "Informational",
+                "info",
             )
         else:
             head = Head()
@@ -360,12 +363,23 @@ def assess(url: str) -> dict:
                     "Informational" if valid or key == "robots" else "Low",
                     "pass" if valid else "warning",
                 )
+    html_available = (
+        ok
+        and p.html is not None
+        and not (p.data.get("truncated") and "</head>" not in p.html.lower())
+    )
+    coverage = 100 if html_available else (50 if ok else 0)
+    grade = score(rows) if html_available else None
     return dict(
+        version="2.0",
+        coverage=coverage,
+        complete=bool(html_available and not p.data.get("truncated")),
+        observations=indicators(p.html) if ok and p.html else {},
         url=initial,
         utc=started,
         final=final,
         chain=chain,
-        score=score(rows),
+        score=grade,
         checks=rows,
         summary={
             state: sum(r["state"] == state for r in rows)

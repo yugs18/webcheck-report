@@ -13,3 +13,7 @@ Protect tenant reports, identity, quotas, the worker network, remote sites and o
 | Secret and supply-chain leakage | No shell execution, no user-controlled executable, no environment inheritance into scan child. Log IDs and state changes, not bodies. Runtime pins, CI, fixture fingerprints. | Same OS user and filesystem are not a sandbox. No guarantee against local compromise. Dependencies not hash locked. |
 
 The original private CLI is a different trust boundary; never expose it to service input. No active exploitation, network discovery, arbitrary headers, form submissions or bulk scanning.
+
+## V2 deltas
+
+Single-owner limitation above now means one immutable owner plus exclusive memberships. Invitations use short-lived digests and email binding. Viewer cannot mutate; removed users must not fall back to new workspaces. DNS TXT proves exact host at a point in time, not continuing legal authorization. Reject expired approvals at admission and dispatch. Tokens are bearer capabilities: protect mailbox, URL fragments and browser history; no third-party scripts. Public registration and shares off by default. The broker has DB privileges; only the configured scanner image is credential-free. Shared Unix volume integrity and network isolation require host enforcement. See WORKER_ISOLATION.md and PRIVACY.md. Deployment tests remain a release gate.

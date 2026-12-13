@@ -1,25 +1,29 @@
 import logging
+import secrets
+import uuid
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlsplit
 
 from django import forms
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.http import Http404, HttpResponse, JsonResponse
+from django.db.models import OuterRef, Q, Subquery
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_GET, require_POST
 from PIL import Image
 
-from webcheck.pdf import render as pdf
 from webcheck.probe import target
 
-from .models import Agency, Cooldown, Job
+from .accounts import workspace
+from .jobs import allowed, enqueue, month
+from .models import Agency, Job, Pulse
 
 
 class Policy:
@@ -33,27 +37,13 @@ class Policy:
             or int(request.META["CONTENT_LENGTH"]) > 180000
         ):
             return HttpResponse(status=413)
+        request.nonce = secrets.token_urlsafe(18)
         response = self.get_response(request)
         response["Cache-Control"] = "private, no-store"
         response["Content-Security-Policy"] = (
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            f"default-src 'none'; script-src 'nonce-{request.nonce}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
         return response
-
-
-@transaction.atomic
-def allowed(key, limit, seconds):
-    now = timezone.now()
-    Cooldown.objects.filter(until__lte=now).delete()
-    row, _ = Cooldown.objects.get_or_create(
-        key=salted_hmac("rate", key, algorithm="sha256").hexdigest(),
-        defaults={"until": now + timedelta(seconds=seconds)},
-    )
-    if row.hits >= limit:
-        return False
-    row.hits += 1
-    row.save()
-    return True
 
 
 class Login(LoginView):
@@ -95,24 +85,99 @@ class Branding(forms.ModelForm):
             raise forms.ValidationError("Choose a small static PNG.") from exc
 
 
-def month():
-    return timezone.now().strftime("%Y-%m")
-
-
 @login_required
 @require_GET
 def home(request):
-    agency, _ = Agency.objects.get_or_create(owner=request.user)
-    history = Job.objects.filter(site__agency=agency).select_related("site")
+    agency, role = workspace(request)
+    view = request.GET.get("view", "Overview")
+    nav = [
+        "Overview",
+        "Websites",
+        "Assessments",
+        "Reports",
+        "Monitoring",
+        "Branding",
+        "Team",
+        "Settings",
+    ]
+    if (
+        view not in nav
+        or view in ("Team", "Settings")
+        and role != "owner"
+        or view == "Branding"
+        and role not in ("owner", "admin")
+    ):
+        raise Http404
+    latest = Job.objects.filter(site_id=OuterRef("pk")).order_by("-created")
+    sites = list(
+        agency.site_set.annotate(latest=Subquery(latest.values("pk")[:1])).order_by(
+            "-pk"
+        )
+    )
+    jobs = (
+        Job.objects.filter(
+            site__agency=agency, pk__in=[site.latest for site in sites if site.latest]
+        )
+        .defer("branding")
+        .in_bulk()
+    )
+    verified = set(
+        agency.approval_set.filter(
+            Q(valid_until=None) | Q(valid_until__gt=timezone.now())
+        ).values_list("host", flat=True)
+    )
+    scores = []
+    query = request.GET.get("q", "").casefold()[:100]
+    selected = None
+    for site in sites:
+        site.job = jobs.get(site.latest)
+        site.host = urlsplit(site.url).hostname
+        site.verified = site.host in verified
+        site.key = uuid.uuid4()
+        if str(site.pk) == request.GET.get("site"):
+            selected = site
+        if (
+            not site.archived
+            and site.job
+            and site.job.report
+            and site.job.report["score"] is not None
+        ):
+            scores.append(site.job.report["score"])
+    history = (
+        Job.objects.filter(site__agency=agency)
+        .select_related("site")
+        .defer("branding", "site__agency__logo")
+    )
+    pending = history.filter(state__in=["queued", "running"]).exists()
+    if selected:
+        history = history.filter(site=selected)
+    if view == "Reports":
+        history = history.filter(report__isnull=False)
     return render(
         request,
         "home.html",
         {
             "agency": agency,
-            "sites": agency.site_set.all().order_by("id"),
+            "role": role,
+            "edit": role in ("admin", "owner"),
+            "view": view,
+            "nav": nav,
+            "total": len(sites),
+            "verified": sum(s.verified for s in sites),
+            "average": round(sum(scores) / len(scores)) if scores else None,
+            "selected": selected,
+            "query": query,
+            "pending": pending,
+            "online": Pulse.objects.filter(
+                updated__gt=timezone.now() - timedelta(seconds=90)
+            ).exists(),
+            "sites": [
+                s for s in sites if query in f"{s.url} {s.label} {s.tags}".casefold()
+            ],
             "history": Paginator(history, 12).get_page(request.GET.get("page")),
             "brand": Branding(instance=agency),
             "usage": agency.used if agency.month == month() else 0,
+            "sharing": settings.SHARING,
         },
     )
 
@@ -121,8 +186,13 @@ def home(request):
 @require_POST
 @transaction.atomic
 def change(request):
-    a = get_object_or_404(Agency, owner=request.user)
     op = request.POST.get("action")
+    roles = ("owner", "admin", "member") if op == "scan" else ("owner", "admin")
+    a, role = workspace(request, roles, True)
+    if op == "notify" and role == "owner":
+        a.notify = "notify" in request.POST and bool(a.owner.email)
+        a.save(update_fields=["notify"])
+        return redirect("/?view=Settings")
     if not allowed(f"edit:{a.pk}", 40, 60):
         return HttpResponse(status=429)
 
@@ -154,56 +224,23 @@ def change(request):
         pk = request.POST.get("site", "")
         if not pk.isdecimal() or len(pk) > 18:
             raise Http404
-        site = get_object_or_404(a.site_set, pk=pk)
+        site = get_object_or_404(a.site_set.select_for_update(), pk=pk)
         if op == "remove":
-            if site.job_set.filter(state="running").exists():
+            site.job_set.filter(state="queued").update(
+                state="cancelled", finished=timezone.now()
+            )
+            if (
+                site.job_set.select_for_update()
+                .filter(state__in=["running", "queued"])
+                .exists()
+            ):
                 return error("Wait for the running scan to finish.")
             site.delete()
         else:
-            if not a.approval_set.filter(host=urlsplit(site.url).hostname).exists():
-                return error("This host needs operator approval before scanning.")
-            if a.month != month():
-                a.month = month()
-                a.used = 0
-            if a.used >= a.quota:
-                return error("Monthly scan quota reached.")
-            if site.job_set.filter(state__in=["running", "queued"]).exists():
-                return error("Scan pending.")
-            if not allowed("host:" + str(urlsplit(site.url).hostname), 1, 60):
-                return error("Target cooldown: retry in a minute.")
-            job = Job.objects.create(site=site)
-            a.used += 1
-            a.save()
-            logging.warning("queued %s", job.pk)
+            reason = enqueue(site, request.POST.get("request_id"))
+            if reason:
+                return error(reason)
     else:
         raise Http404
     logging.warning("owner=%s action=%s", a.owner_id, op)
     return redirect("/")
-
-
-@login_required
-@require_GET
-def download(request, pk, kind):
-    job = get_object_or_404(
-        Job, pk=pk, site__agency__owner=request.user, report__isnull=False
-    )
-    if kind not in ("json", "pdf"):
-        raise Http404
-    if not allowed("export:" + str(request.user.pk), 30, 60):
-        return HttpResponse(status=429)
-    brand = job.site.agency
-    response = (
-        JsonResponse(
-            {
-                **job.report,
-                "agency": {
-                    k: getattr(brand, k) for k in ("name", "contact", "footer", "color")
-                },
-            }
-        )
-        if kind == "json"
-        else HttpResponse(pdf(job.report, brand), content_type="application/pdf")
-    )
-    response["Content-Disposition"] = f'attachment; filename="review-{pk}.{kind}"'
-    logging.warning("export owner=%s job=%s", request.user.pk, pk)
-    return response

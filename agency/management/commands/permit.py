@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from agency.models import Agency, Approval
+from agency.models import Agency, Approval, Membership
 from webcheck.probe import target
 
 
@@ -23,9 +23,14 @@ class Command(BaseCommand):
             host = urlsplit(target(options["url"])).hostname
         except (ValueError, User.DoesNotExist) as exc:
             raise CommandError("Unknown active account or invalid URL") from exc
-        agency, _ = Agency.objects.get_or_create(owner=owner)
+        if Membership.objects.filter(user=owner).exists():
+            raise CommandError("Specify agency owner")
+        agency, _ = Agency.objects.select_for_update().get_or_create(owner=owner)
         if options["revoke"]:
             Approval.objects.filter(agency=agency, host=host).delete()
+            agency.site_set.update(challenge="", expires=None)
         else:
-            Approval.objects.get_or_create(agency=agency, host=host)
+            Approval.objects.update_or_create(
+                agency=agency, host=host, defaults={"valid_until": None}
+            )
         self.stdout.write("Host policy updated.")

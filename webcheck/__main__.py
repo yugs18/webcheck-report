@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from webcheck.http_client import CheckResult, check_url  # type: ignore
-from webcheck.report import create_report, save_report  # type: ignore
-from webcheck.url_validator import validate_url  # type: ignore
+from webcheck.http_client import CheckResult, check_url
+from webcheck.report import create_report, save_report
+from webcheck.url_validator import validate_url
 
 CLI_CHECK_TIMEOUT_SECONDS = 10.0
 

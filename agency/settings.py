@@ -2,7 +2,9 @@ import os
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.environ["WEBCHECK_SECRET"]
+SECRET_KEY = os.getenv("WEBCHECK_SECRET", "")
+if not SECRET_KEY and os.getenv("WEBCHECK_LOCAL") == "1":
+    SECRET_KEY = (BASE / ".dev-key").read_text().strip()
 if len(SECRET_KEY) < 50:
     raise ValueError("Generate at least 50 random characters")
 LOCAL = os.getenv("WEBCHECK_LOCAL") == "1"
@@ -33,6 +35,7 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.contrib.auth.context_processors.auth",
+                "django.template.context_processors.request",
                 "django.contrib.messages.context_processors.messages",
             ]
         },
@@ -72,3 +75,40 @@ AUTH_PASSWORD_VALIDATORS = [
         "NumericPasswordValidator",
     )
 ]
+
+if os.getenv("PGDATABASE"):
+    DATABASES["default"] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["PGDATABASE"],
+        "USER": os.getenv("PGUSER", ""),
+        "PASSWORD": os.getenv("PGPASSWORD", ""),
+        "HOST": os.getenv("PGHOST", ""),
+        "PORT": os.getenv("PGPORT", "5432"),
+        "OPTIONS": {"connect_timeout": 5},
+    }
+elif not LOCAL:
+    raise ValueError("PostgreSQL required outside local mode")
+RUNNER_SOCKET = os.getenv("WEBCHECK_RUNNER", "")
+if not LOCAL and (not RUNNER_SOCKET or not ALLOWED_HOSTS[0] or "*" in ALLOWED_HOSTS[0]):
+    raise ValueError("Explicit hostname and isolated runner required")
+SHARING = os.getenv("WEBCHECK_SHARING") == "1"
+SIGNUP = os.getenv("WEBCHECK_SIGNUP") == "1"
+EMAIL_BACKEND = (
+    "django.core.mail.backends.filebased.EmailBackend"
+    if LOCAL
+    else "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_FILE_PATH = BASE / "private" / "mail"
+EMAIL_HOST = os.getenv("SMTP_HOST", "localhost")
+EMAIL_PORT = int(os.getenv("SMTP_PORT", "587"))
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = os.getenv("SMTP_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+EMAIL_TIMEOUT = 6
+DEFAULT_FROM_EMAIL = os.getenv("SMTP_FROM", "webcheck@localhost")
+if not LOCAL and SIGNUP and not os.getenv("SMTP_HOST"):
+    raise ValueError("Signup needs SMTP")
+PASSWORD_RESET_TIMEOUT = 3600
+if not LOCAL and os.getenv("WEBCHECK_TRUST_EDGE") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+STATIC_URL = "/static/"

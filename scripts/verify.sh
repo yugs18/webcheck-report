@@ -6,7 +6,7 @@ export WEBCHECK_SECRET
 python --version
 python -m pip check
 python manage.py makemigrations --check --dry-run
-WEBCHECK_LOCAL=0 WEBCHECK_HOST=example.test python manage.py check --deploy
+WEBCHECK_LOCAL=0 PGDATABASE=${PGDATABASE:-check} WEBCHECK_RUNNER=/run/review.sock WEBCHECK_HOST=example.test python manage.py check --deploy
 coverage erase
 coverage run -m unittest discover -s tests -v
 coverage run --append manage.py test agency -v 2
@@ -19,4 +19,4 @@ git rev-parse --is-inside-work-tree >/dev/null
 detect-secrets scan --no-verify | python scripts/check_credentials.py
 cache=$(mktemp -d)
 trap 'rm -rf "$cache"' EXIT
-pip-audit --strict --cache-dir "$cache" --disable-pip --no-deps -r requirements.txt
+pip-audit --strict --cache-dir "$cache" --local

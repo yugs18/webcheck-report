@@ -9,7 +9,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
 
-def render(report: dict, brand=None) -> bytes:
+def render(report: dict, brand=None, summary=False) -> bytes:
     stream = BytesIO()
     c = Canvas(stream, pagesize=(595, 842))
     c.setTitle("Website health review")
@@ -20,8 +20,9 @@ def render(report: dict, brand=None) -> bytes:
     def line(x, y, s, size=10, color=ink, bold=False, width=500):
         font = "Helvetica-Bold" if bold else "Helvetica"
         s = " ".join(str(s).split()).encode("cp1252", "replace").decode("cp1252")
-        while stringWidth(s, font, size) > width:
-            s = s[:-1]
+        measured = stringWidth(s, font, size)
+        if measured > width:
+            size *= width / measured
         c.setFont(font, size)
         c.setFillColor(HexColor(color))
         c.drawString(x, y, s)
@@ -46,7 +47,7 @@ def render(report: dict, brand=None) -> bytes:
             bold=True,
             width=300,
         )
-        line(110, 776, getattr(brand, "contact", ""), 9, muted)
+        line(110, 776, getattr(brand, "contact", ""), 9, muted, width=435)
         line(449, 793, "SITE REVIEW   /   %02d" % c.getPageNumber(), 9, muted, True)
         line(40, 29, getattr(brand, "footer", "For client review"), 9, muted, width=470)
         line(511, 29, "P. %02d" % c.getPageNumber(), 9, muted)
@@ -69,6 +70,24 @@ def render(report: dict, brand=None) -> bytes:
             y -= 14
 
     write(report["url"], True)
+    if "coverage" in report:
+        write(
+            f"Coverage {report['coverage']}%   /   Method v{report['version']}   /   {'Complete' if report['complete'] else 'Partial'}",
+            True,
+        )
+    if summary:
+        write("PRIORITY ACTIONS", True)
+        for item in sorted(
+            report["checks"],
+            key=lambda r: ["Critical", "High", "Medium", "Low", "Informational"].index(
+                r["severity"]
+            ),
+        ):
+            if item["state"] in ("warning", "fail"):
+                write(item["name"] + " · " + item["remediation"])
+        write(report["limitations"], color=muted)
+        c.save()
+        return stream.getvalue()
     write("   /   ".join(f"{v} {k}" for k, v in report["summary"].items()), True)
     write(report["limitations"], color=muted)
     y -= 10

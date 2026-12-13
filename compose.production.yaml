@@ -1,0 +1,5 @@
+# Operator must provision and test the dual-stack egress ACL on this network first.
+networks:
+  restricted_egress: !override
+    external: true
+    name: ${WEBCHECK_FILTERED_NETWORK:?provide preverified outbound network name}

@@ -1,0 +1,5 @@
+# Verify a client hostname
+
+Add an authorized public URL, select Verify site, then Generate new code. Add the displayed TXT value at `_webcheck.` followed by the exact hostname. Some DNS consoles append the zone name automatically: for `www.example.org` within `example.org` enter `_webcheck.www`. Check propagation and click Verify ownership. Challenge lifetime 24 hours, regenerated values supersede the prior value on that site. A successful challenge is consumed, grants this agency 30 days for this exact host, not siblings or subdomains. Reverify after expiry. Assess only with consent for all paths and schemes. No automated revocation on transfer before expiry; revoke promptly. Host revocation clears outstanding agency challenges. Existing running work may finish.
+
+For long hostnames or literal IPs use trusted operator approval after independent proof: `python manage.py permit studio "$SITE"`. Manual authorization persists until `python manage.py permit studio "$SITE" --revoke`. Check operator records periodically. Automatic proof is DNS TXT only, no file fetch or crawl.

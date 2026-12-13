@@ -31,7 +31,12 @@ def main():
         )
     finally:
         os.umask(original)
-    return int(report["score"] is None)
+    return int(
+        not any(
+            row["name"] == "Availability" and row["state"] == "pass"
+            for row in report["checks"]
+        )
+    )
 
 
 if __name__ == "__main__":

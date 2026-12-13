@@ -1,3 +1,5 @@
+> V2 note: service review now has a Unix relay layout, pending deployed egress verification. The single-hop CLI notes remain historical.
+
 > Scope update: the new full review uses a supervised child. The system resolver and 10-second notes below describe the legacy CLI. External controls remain unverified.
 
 # Security Deployment Gate — WebCheck Report
