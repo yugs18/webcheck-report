@@ -4,15 +4,15 @@ import json
 import subprocess
 import sys
 import tempfile
-import unittest
 import threading
-
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from webcheck.__main__ import _run_check_with_wall_clock_limit, main # type: ignore
+from webcheck.__main__ import _run_check_with_wall_clock_limit, main  # type: ignore
+
 
 class TestCLI(unittest.TestCase):
     """Exercise CLI argument handling, exit codes, and report creation."""

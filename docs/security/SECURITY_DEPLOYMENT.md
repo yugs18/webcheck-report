@@ -1,3 +1,5 @@
+> Scope update: the new full review uses a supervised child. The system resolver and 10-second notes below describe the legacy CLI. External controls remain unverified.
+
 # Security Deployment Gate — WebCheck Report
 
 This document is a deployment checklist, not an automatically enforced firewall. The Python client deliberately pins approved DNS socket addresses and filters prohibited IPs, but it cannot inspect every route, NAT rule, transparent proxy, DNS64/NAT64 translator, cloud network path, or host-level exception.

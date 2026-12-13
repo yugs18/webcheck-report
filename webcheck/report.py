@@ -10,7 +10,7 @@ multiple output targets.
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from webcheck.models import CheckResult, Report  # type: ignore
@@ -35,12 +35,12 @@ def create_report(result: CheckResult) -> Report:
     # Using timezone-aware UTC time ensures the report is comparable across
     # environments and not dependent on local machine clock settings.
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "result": result,
     }
 
 
-def save_report(report: Report, output_path: str | Path) -> None:
+def save_report(report: Report | dict, output_path: str | Path) -> None:
     """Atomically save a report as indented UTF-8 JSON.
 
     The report is serialized before filesystem changes are made. The completed
@@ -59,11 +59,14 @@ def save_report(report: Report, output_path: str | Path) -> None:
     path = Path(output_path)
 
     # Serialize first so invalid data does not create or truncate a report.
-    serialized = json.dumps(
-        report,
-        indent=2,
-        ensure_ascii=False,
-    ) + "\n"
+    serialized = (
+        json.dumps(
+            report,
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
 
     path.parent.mkdir(parents=True, exist_ok=True)
 

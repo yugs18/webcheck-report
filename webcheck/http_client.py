@@ -16,10 +16,10 @@ import socket
 import ssl
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
-from webcheck.url_validator import validate_url  # type: ignore
 from webcheck.models import CheckResult  # type: ignore
+from webcheck.url_validator import validate_url  # type: ignore
 
 # Use a stable identifier for outbound requests so servers can recognize the
 # tool if they log incoming traffic. Keeping this constant centralized makes it
@@ -73,7 +73,7 @@ def _bounded_getaddrinfo(host: str, port: int, timeout: float):
         raise TimeoutError("DNS resolution timed out waiting for a resolver slot")
 
     completed = threading.Event()
-    outcome = {}
+    outcome: dict = {}
 
     def lookup():
         try:
@@ -134,6 +134,18 @@ def is_approved_public_ip(value: str) -> bool:
         if address.ipv4_mapped is not None:
             address = address.ipv4_mapped
 
+    # Explicit transition/documentation exclusions across runtime versions.
+    if address.version == 6 and any(
+        address in ipaddress.ip_network(net)
+        for net in ("2002::/16", "2001::/32", "3fff::/20")
+    ):
+        return False
+    if address.version == 4 and address in ipaddress.ip_network("192.0.0.0/24"):
+        return False
+    if str(address) == "168.63.129.16":  # Azure platform virtual IP
+        return False
+    if address.version == 6 and address not in ipaddress.ip_network("2000::/3"):
+        return False
     return (
         address.is_global
         and not address.is_multicast
@@ -183,13 +195,23 @@ def resolve_public_host(host: str, port: int, timeout: float = 10.0):
         # Read the numeric IP from the sockaddr payload. For IPv6, the separate
         # scope-id field can carry a zone/interface even when the address string
         # contains no "%"; reject that metadata as well as scoped text literals.
-        sockaddr = address[4]
-        ip_text = sockaddr[0]
+        if not isinstance(address, tuple) or len(address) != 5:
+            raise ValueError("Malformed DNS result")
+        family, kind, proto, _, sockaddr = address
         if (
-            address[0] == socket.AF_INET6
-            and len(sockaddr) >= 4
-            and sockaddr[3] != 0
+            family not in (socket.AF_INET, socket.AF_INET6)
+            or kind != socket.SOCK_STREAM
+            or proto != socket.IPPROTO_TCP
+            or not isinstance(sockaddr, tuple)
+            or len(sockaddr) != (2 if family == socket.AF_INET else 4)
+            or sockaddr[1] != port
+            or not isinstance(sockaddr[0], str)
+            or ipaddress.ip_address(sockaddr[0]).version
+            != (4 if family == socket.AF_INET else 6)
         ):
+            raise ValueError("Malformed DNS address")
+        ip_text = sockaddr[0]
+        if address[0] == socket.AF_INET6 and len(sockaddr) >= 4 and sockaddr[3] != 0:
             continue
 
         if is_approved_public_ip(ip_text):
@@ -219,6 +241,7 @@ def connect_to_address(address_info, timeout):
         sock.close()
         raise
 
+
 def normalize_hostname(host):
     """Normalize a DNS hostname to ASCII IDNA form, rejecting scoped literals."""
     if not host:
@@ -243,7 +266,11 @@ def normalize_hostname(host):
     if len(ascii_host) > 253:
         raise ValueError("Hostname is too long")
 
-    labels = ascii_host[:-1].split(".") if ascii_host.endswith(".") else ascii_host.split(".")
+    labels = (
+        ascii_host[:-1].split(".")
+        if ascii_host.endswith(".")
+        else ascii_host.split(".")
+    )
 
     if any(
         not label
@@ -256,6 +283,7 @@ def normalize_hostname(host):
         raise ValueError("Invalid hostname label")
 
     return ascii_host
+
 
 class PinnedHTTPConnection(http.client.HTTPConnection):
     """HTTP connection whose TCP socket is pinned to one approved DNS result."""
@@ -297,6 +325,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
             self.sock = None
             raise
 
+
 def _remaining_timeout(deadline):
     """Return the remaining operation budget or raise when exhausted."""
     remaining = deadline - time.monotonic()
@@ -324,10 +353,12 @@ def _format_error(error: BaseException | str) -> str:
         return f"DNS resolution failed: {message}"
 
     if isinstance(error, TimeoutError):
-        if message.startswith((
-            "DNS resolution timed out",
-            "Operation deadline exceeded",
-        )):
+        if message.startswith(
+            (
+                "DNS resolution timed out",
+                "Operation deadline exceeded",
+            )
+        ):
             return message
         return f"Network operation timed out: {message}"
 
@@ -368,7 +399,7 @@ def _host_authority(host, port, explicit_port):
     return f"{display_host}:{port}" if explicit_port is not None else display_host
 
 
-def check_url(url: str, timeout: float = 10.0) -> CheckResult:
+def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
     """Send a GET request to a URL while pinning the socket to an approved address.
 
     The function intentionally rejects redirects by returning the redirecting
@@ -408,7 +439,7 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
         return _failure(url, started, "Invalid HTTP/HTTPS URL")
 
     try:
-        parsed = urlparse(url)
+        parsed = urlsplit(url)
         host = normalize_hostname(parsed.hostname)
         explicit_port = parsed.port
     except ValueError as error:
@@ -431,7 +462,8 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
     # routable addresses only. This prevents the request from going to local,
     # reserved, or otherwise policy-disallowed destinations.
     try:
-        approved_addresses = resolve_public_host(
+        resolver = probe.resolve if probe else resolve_public_host
+        approved_addresses = resolver(
             host,
             port,
             timeout=_remaining_timeout(deadline),
@@ -454,6 +486,7 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
     tls_context = ssl.create_default_context() if scheme == "https" else None
     last_connect_error = None
 
+    connection: PinnedHTTPSConnection | PinnedHTTPConnection
     for address_info in approved_addresses:
         try:
             remaining = _remaining_timeout(deadline)
@@ -476,8 +509,18 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
                 timeout=remaining,
             )
 
+        if probe:
+            connection.response_class = probe.response_class
         try:
             connection.connect()
+            if probe and tls_context:
+                probe.certificate(connection.sock)
+        except ssl.SSLError as error:
+            connection.close()
+            return _failure(url, started, error)
+        except (KeyError, ValueError, OverflowError):
+            connection.close()
+            return _failure(url, started, "TLS certificate metadata unavailable")
         except (OSError, http.client.HTTPException) as error:
             last_connect_error = error
             connection.close()
@@ -498,18 +541,19 @@ def check_url(url: str, timeout: float = 10.0) -> CheckResult:
                 # before accepting it, but always close it even when that check
                 # raises TimeoutError.
                 _remaining_timeout(deadline)
+                if probe:
+                    probe.inspect(response)
+                    _remaining_timeout(deadline)
                 return {
                     "url": url,
                     "status_code": response.status,
                     "headers": dict(response.getheaders()),
-                    "elapsed_seconds": round(
-                        time.perf_counter() - started, 4
-                    ),
+                    "elapsed_seconds": round(time.perf_counter() - started, 4),
                     "error": None,
                 }
             finally:
                 response.close()
-        except (OSError, http.client.HTTPException) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             return _failure(url, started, error)
         finally:
             connection.close()

@@ -36,7 +36,13 @@ def validate_url(url: str) -> bool:
     # Guard explicitly against non-string input and empty values. Some callers may
     # pass a value that is not a URL at all, and we prefer a clean rejection over
     # a confusing downstream error.
-    if not isinstance(url, str) or not url:
+    if (
+        not isinstance(url, str)
+        or not url
+        or len(url) > 2048
+        or "\\" in url
+        or not url.isprintable()
+    ):
         return False
 
     try:
@@ -51,7 +57,11 @@ def validate_url(url: str) -> bool:
 
         # A hostname is required for network requests. Relative URLs, bare paths,
         # and incomplete authorities are rejected here.
-        if not parsed.hostname:
+        if (
+            not parsed.hostname
+            or parsed.username is not None
+            or parsed.netloc.endswith(":")
+        ):
             return False
 
         # Literal whitespace is not permitted in a raw URL string. Encoded spaces

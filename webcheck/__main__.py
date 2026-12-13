@@ -4,14 +4,13 @@ import argparse
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from webcheck.http_client import CheckResult, check_url # type: ignore
-from webcheck.report import create_report, save_report # type: ignore
-from webcheck.url_validator import validate_url # type: ignore
-
+from webcheck.http_client import CheckResult, check_url  # type: ignore
+from webcheck.report import create_report, save_report  # type: ignore
+from webcheck.url_validator import validate_url  # type: ignore
 
 CLI_CHECK_TIMEOUT_SECONDS = 10.0
 
@@ -79,9 +78,7 @@ def _http_status_code(value: str) -> int:
         ) from None
 
     if not 100 <= status <= 599:
-        raise argparse.ArgumentTypeError(
-            "HTTP status must be between 100 and 599"
-        )
+        raise argparse.ArgumentTypeError("HTTP status must be between 100 and 599")
 
     return status
 
@@ -146,13 +143,29 @@ def main() -> int:
         and status_code not in except_statuses
     )
 
+    # Raw response cookies and bearer material do not belong in CLI output.
+    if isinstance(result["headers"], dict):
+        result["headers"] = {
+            k: v
+            for k, v in result["headers"].items()
+            if k.lower()
+            not in {
+                "authorization",
+                "proxy-authorization",
+                "set-cookie",
+                "set-cookie2",
+                "cookie",
+                "authentication-info",
+                "x-api-key",
+            }
+        }
     report = create_report(result)
 
     # An explicit --output path is used as given. Otherwise generate a
     # timestamped default path; UTC keeps filenames independent of local time.
     output_path = args.output
     if output_path is None:
-        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         output_path = f"reports/report-{timestamp}.json"
 
     # save_report creates parent directories, but filesystem errors can still

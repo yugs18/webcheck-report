@@ -1,0 +1,93 @@
+{% extends 'base.html' %}
+{% block body %}<small>{{agency.name}} / {{agency.plan}}</small>
+<h1>Website health
+</h1>
+<div class="row">
+<p><b>{{sites|length}} / {{agency.sites}}</b> websites &nbsp; · &nbsp; <b>{{usage}} / {{agency.quota}}</b> scans this month (UTC)
+</p><a class="light" href="/">↻ Refresh status</a>
+</div>
+
+{% for message in messages %}
+<p class="notice">{{message}}
+</p>
+{% endfor %}
+
+<section>
+<h2>Portfolio
+</h2>
+<form class="row" method="post" action="/change/">{% csrf_token %}
+<input type="url" maxlength="2048" name="url" placeholder="https://your-client.example/" required aria-label="Authorized website URL">
+<button name="action" value="add">+ Add website
+</button>
+</form>
+
+{% for site in sites %}
+<article>
+<div><b>{{site.url}}</b><br>{% with j=site.job_set.first %}
+{% if j %}<time>{{ j.created|date:'M j, H:i' }} UTC</time> &nbsp; <span class="tag">{{j.state}}
+{% if j.report.score != None %} · {{j.report.score}} / 95
+{% endif %}</span>
+{% else %}Not scanned
+{% endif %}{% endwith %}
+</div>
+<form method="post" action="/change/">{% csrf_token %}
+<input type="hidden" name="site" value="{{site.id}}">
+<button name="action" value="scan">Run scan
+</button>
+</form>
+<details>
+<summary>Remove
+</summary>
+<form method="post" action="/change/">{% csrf_token %}
+<input type="hidden" name="site" value="{{site.id}}">
+<button class="danger" name="action" value="remove">Delete site and history
+</button>
+</form>
+</details>
+</article>
+{% endfor %}
+<p>Ask the operator to approve each authorized hostname before scanning. Use public URLs without credentials or sensitive paths. Each queued scan uses one credit.
+</p>
+</section>
+
+<section>
+<h2>Scan history
+</h2>
+{% for j in history %}
+<article>
+<div><b>{{j.site.url}}</b><br><time>{{j.created|date:'Y-m-d H:i'}} UTC</time> · {{j.state}}
+{% if j.report %}
+<details>
+<summary>Results · {{j.report.score|default_if_none:'Unrated'}}
+</summary>
+{% for r in j.report.checks %}
+<p><b>{{r.name}} · {{r.state}}</b> — {{r.evidence}} · {{r.severity}}<br>{{r.explanation}} {{r.remediation}}
+</p>
+{% endfor %}{{j.report.limitations}}
+</details>{% elif j.state == 'failed' or j.state == 'timeout' or j.state == 'interrupted' %}
+<p>No report. Retry or contact your operator.
+</p>
+{% endif %}
+</div>
+{% if j.report %}<a class="light" href="/report/{{j.id}}.json">JSON</a><a href="/report/{{j.id}}.pdf">↓ PDF</a>
+{% endif %}
+</article>
+{% empty %}
+<p>No scans yet. Add a website and run its first review.
+</p>
+{% endfor %}
+{% if history.has_previous %}<a href="?page={{history.previous_page_number}}">Newer</a>
+{% endif %}
+{% if history.has_next %}<a href="?page={{history.next_page_number}}">Older</a>
+{% endif %}
+</section>
+
+<details>
+<summary>Report branding
+</summary>
+<form method="post" enctype="multipart/form-data" action="/change/">{% csrf_token %}{{brand.as_p}}
+<button name="action" value="brand">Save branding
+</button>
+</form>
+</details>
+{% endblock %}

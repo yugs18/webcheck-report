@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>WebCheck · Agency desk</title>
+
+<style>
+*{box-sizing:border-box}
+body{background:#f3f6f6;color:#162d38;margin:0;font:15px/1.55 system-ui,sans-serif}
+header{background:#102c36;color:white;padding:20px 5%}
+header,section,.row,article{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+strong{font-size:21px;letter-spacing:-.8px}
+main{width:min(1100px,92%);margin:46px auto}
+h1{font-size:clamp(28px,4vw,44px);letter-spacing:-1.6px;line-height:1.2;margin:8px 0}
+small,label,summary{font-weight:650}
+small{letter-spacing:1.4px;text-transform:uppercase;color:#10766c}
+p,time{color:#516975}
+section,details,.panel{background:white;padding:24px;border-radius:16px;border:1px solid #dfe8e8;margin:18px 0}
+article{border-top:1px solid #e6eeee;padding:16px 0;width:100%;overflow-wrap:anywhere}
+article div:first-child{flex:1;min-width:180px}
+button,input,a{font:inherit;border-radius:8px;padding:10px 14px}
+button,a{background:#00695c;color:white;border:none;font-weight:600;cursor:pointer;text-decoration:none}
+button:hover,a:hover{background:#104b49;color:white}
+input{background:white;border:1px solid #b7c9cd;max-width:100%;height:46px}
+label{display:block}
+input[type=checkbox]{height:auto}
+.light{background:#e6f3f0;color:#116551}
+.danger{background:none;color:#a33}
+.login{max-width:420px;margin:9vh auto}
+.login input{width:100%}
+summary{cursor:pointer}
+b{font-variant-numeric:tabular-nums}
+h2{margin:0;font-size:20px}
+.notice,.errorlist{color:#953318}
+.tag{display:inline-block;color:#096357;background:#e7f6f2;border-radius:6px;padding:4px 10px;font-size:13px}
+form.row{flex:1}
+form.row input{flex:1;min-width:170px}
+
+</style>
+<header><strong>◈ &nbsp;WebCheck &nbsp; / &nbsp; Report</strong>
+{% if user.is_authenticated %}
+<form method="post" action="/logout/">{% csrf_token %}{{ user.username }} &nbsp;
+<button class="light">Sign out
+</button>
+</form>
+{% endif %}
+</header>
+<main>
+{% block body %}
+{% endblock %}
+</main>
+</html>

@@ -2,7 +2,8 @@
 
 import unittest
 
-from webcheck.url_validator import validate_url # type: ignore
+from webcheck.url_validator import validate_url  # type: ignore
+
 
 class TestValidateUrl(unittest.TestCase):
     """Cover accepted URL forms and inputs that should be rejected."""

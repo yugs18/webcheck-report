@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from webcheck.http_client import resolve_public_host, is_approved_public_ip  # type: ignore
+from webcheck.http_client import is_approved_public_ip, resolve_public_host  # type: ignore
 
 # A known public IPv4 address used to simulate a valid global destination.
 PUBLIC = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))

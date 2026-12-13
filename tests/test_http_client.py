@@ -5,16 +5,21 @@ connection pinning, correct request construction, and preserving redirect
 responses instead of silently following them.
 """
 
-import ssl
 import socket
+import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from webcheck.http_client import PinnedHTTPConnection, PinnedHTTPSConnection, check_url, connect_to_address, _remaining_timeout #type: ignore
+from webcheck.http_client import (  #type: ignore
+    PinnedHTTPSConnection,
+    _remaining_timeout,
+    check_url,
+    connect_to_address,
+)
 
 # A public IPv4 address used as a fixed, known-good socket target across tests.
-PUBLIC_HTTP = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))
+PUBLIC_HTTP = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 80))
 SECOND_PUBLIC_HTTP = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("1.1.1.1", 80))
 class TestPinnedConnection(unittest.TestCase):
     @patch("webcheck.http_client.socket.socket")

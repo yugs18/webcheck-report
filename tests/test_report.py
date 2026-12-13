@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from webcheck.report import create_report, save_report # type: ignore
+from webcheck.report import create_report, save_report  # type: ignore
+
 
 class TestReport(unittest.TestCase):
     """Check report metadata and the JSON file written for a result."""

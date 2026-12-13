@@ -1,7 +1,6 @@
-import ipaddress
 import unittest
 
-from webcheck.http_client import normalize_hostname #type: ignore
+from webcheck.http_client import normalize_hostname  #type: ignore
 
 
 class TestHostnamePolicy(unittest.TestCase):
