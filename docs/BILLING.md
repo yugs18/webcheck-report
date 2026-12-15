@@ -1,5 +1,0 @@
-# Operator entitlements
-
-No paid checkout, price claims or provider. Demo defaults: five sites including archived, 25 accepted jobs per UTC calendar month. Operator can run `python manage.py plan studio trial --sites 2 --quota 5` (14 days), or replace trial with freelancer, agency or pro and choose limits. `python manage.py plan studio suspended` blocks workspace access, shares and future work. Expired trial blocks new assessments. Limits do not delete old websites when reducing a plan. Monitor billing changes externally.
-
-Accepted manual/scheduled submissions consume one unit even if cancelled or unsuccessful, retained after site deletion. UI request UUIDs deduplicate resubmissions; retry with a new request is a new unit. Failed admission consumes none. Current period rolls lazily on admission. Ledger starts at V2, does not backfill previous counters. No automatic retries or refunds. No tier feature matrix, member caps, provider API, grace handling or webhook reconciliation. Add provider verification, idempotent events and accounting review before charging.

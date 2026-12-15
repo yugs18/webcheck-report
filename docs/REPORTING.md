@@ -1,5 +1,0 @@
-# Client output
-
-Open Reports → View report. Choose an earlier report for the same site. Stable check identifiers drive observed changes; old records fall back to check name. Comparisons appear on the web, not in PDFs. Download technical or executive PDF, JSON with hop evidence or CSV with apostrophe-prefixed untrusted cells. ReportLab draws literal text; branded PNGs are decoded and re-encoded. New queued jobs snapshot agency name, contact, footer, color and logo. Legacy rows fall back to current branding. Helvetica substitutes some characters; prefer JSON for multilingual fidelity.
-
-Optional `WEBCHECK_SHARING=1`: owner/admin can generate a 48-hour read-only link and optionally permit PDF. Code lives in a URL fragment, not a request path; browser submits it via CSRF-protected POST. Only the HMAC is retained. Revoke all links for one report. Treat URLs as secrets and do not log request bodies. No secondary password. Test in a private browser before distributing. Do not share the legacy CLI diagnostic.

@@ -16,10 +16,14 @@ fixtures = {
 # redacted from reports. Pinned by detect-secrets hashed_secret so any change
 # to a literal — or any new match of these types — fails review.
 synthetic = {
-    ("tests/test_local_targets.py", "Basic Auth Credentials"):
-        "9d4e1e23bd5b727046a9e3b4b7db57bd8d6ee684",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
-    ("tests/test_report_sections.py", "Secret Keyword"):
-        "4601a27eee63bab414cef26a73e34353dc4fe796",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
+    (
+        "tests/test_localhost.py",
+        "Basic Auth Credentials",
+    ): "9d4e1e23bd5b727046a9e3b4b7db57bd8d6ee684",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
+    (
+        "tests/test_scanner.py",
+        "Secret Keyword",
+    ): "4601a27eee63bab414cef26a73e34353dc4fe796",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
 }
 
 found = json.load(sys.stdin)["results"]

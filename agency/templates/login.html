@@ -1,1 +1,0 @@
-{% extends 'base.html' %}{% block body %}<section><h1>Welcome back</h1><p>Sign in to your agency workspace.</p><form method="post">{% csrf_token %}{{form.as_p}}<button>Sign in →</button></form><p class="row"><a href="/reset/">Forgot password?</a><a href="/register/">Create account</a></p></section>{% endblock %}

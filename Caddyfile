@@ -1,8 +1,0 @@
-{$WEBCHECK_HOST} {
-    request_body {
-        max_size 180000
-    }
-    reverse_proxy web:8000 {
-        header_up X-Forwarded-Proto https
-    }
-}
