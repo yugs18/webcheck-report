@@ -6,10 +6,13 @@ import uuid
 from datetime import timedelta
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
+
+from webcheck.local_target import is_loopback_host
 
 from .models import Agency, Cooldown, Job, Pulse, Site, Usage
 
@@ -32,8 +35,16 @@ def allowed(key, limit, seconds):
 
 
 def approved(site):
+    host = urlsplit(site.url).hostname
+    # Local mode (WEBCHECK_LOCAL=1) treats loopback targets as authorized:
+    # the operator enabled local scans and confirmed the loopback checkbox
+    # when adding the site. Hosted deployments have settings.LOCAL False, so
+    # this shortcut never exists there — they keep requiring TXT/operator
+    # approval for every host, and loopback sites cannot be added at all.
+    if settings.LOCAL and is_loopback_host(host or ""):
+        return True
     return (
-        site.agency.approval_set.filter(host=urlsplit(site.url).hostname)
+        site.agency.approval_set.filter(host=host)
         .filter(Q(valid_until=None) | Q(valid_until__gt=timezone.now()))
         .exists()
     )

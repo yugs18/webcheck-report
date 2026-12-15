@@ -4,6 +4,7 @@ WORKDIR /app
 FROM runtime AS deps
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
+COPY webcheck webcheck
 RUN uv sync --frozen --no-default-groups --python /usr/local/bin/python --no-python-downloads
 FROM runtime AS scanner
 COPY --from=deps /app/.venv /app/.venv

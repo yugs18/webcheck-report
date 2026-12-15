@@ -45,9 +45,11 @@ class Command(BaseCommand):
             if site.archived or not active(a) or not approved(site):
                 raise ValueError("Scope withdrawn")
             if settings.RUNNER_SOCKET:
-                report = dispatch(settings.RUNNER_SOCKET, site.url)
+                report = dispatch(
+                    settings.RUNNER_SOCKET, site.url, allow_local=settings.LOCAL
+                )
             elif settings.LOCAL:
-                report = run(site.url)
+                report = run(site.url, allow_local=True)
             else:
                 raise ValueError("Runner required")
             state = "complete" if report["score"] is not None else "unrated"

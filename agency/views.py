@@ -19,6 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from PIL import Image
 
+from webcheck.local_target import is_loopback_host
 from webcheck.probe import target
 
 from .accounts import workspace
@@ -132,7 +133,12 @@ def home(request):
     for site in sites:
         site.job = jobs.get(site.latest)
         site.host = urlsplit(site.url).hostname
-        site.verified = site.host in verified
+        # Loopback hosts are pre-authorized in local mode: WEBCHECK_LOCAL=1
+        # plus the explicit add-form checkbox is the operator's approval, and
+        # DNS TXT challenges do not exist for localhost.
+        site.verified = site.host in verified or (
+            settings.LOCAL and is_loopback_host(site.host or "")
+        )
         site.key = uuid.uuid4()
         if str(site.pk) == request.GET.get("site"):
             selected = site
@@ -178,6 +184,7 @@ def home(request):
             "brand": Branding(instance=agency),
             "usage": agency.used if agency.month == month() else 0,
             "sharing": settings.SHARING,
+            "local_targets": settings.LOCAL,
         },
     )
 
@@ -203,11 +210,26 @@ def change(request):
     if op == "add":
         if a.site_set.count() >= a.sites:
             return error("Website limit reached.")
+        raw_url = request.POST.get("url", "")
+        allow_local = request.POST.get("local") == "1"
+        # Loopback targets exist only in local mode (WEBCHECK_LOCAL=1). A
+        # forged checkbox post in a hosted deployment is a hard 404, so the
+        # hosted destination policy can never be widened from a form field.
+        if allow_local and not settings.LOCAL:
+            raise Http404
         try:
-            url = target(request.POST.get("url", ""))
+            url = target(raw_url, allow_local=allow_local)
         except ValueError:
+            if allow_local:
+                return error(
+                    "Enter a public HTTP(S) URL, or with the local option a "
+                    "loopback address (127.0.0.1, localhost or ::1). Public "
+                    "targets allow no credentials, query, fragment or custom port."
+                )
             return error(
-                "Enter a public HTTP(S) URL without credentials, query, fragment or custom port."
+                "Enter a public HTTP(S) URL without credentials, query, fragment "
+                "or custom port. For your own development server, enable the "
+                "local option."
             )
         if not a.site_set.get_or_create(url=url)[1]:
             return error("Already in portfolio.")

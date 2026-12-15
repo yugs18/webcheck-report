@@ -16,7 +16,7 @@ CLI_CHECK_TIMEOUT_SECONDS = 10.0
 
 
 def _run_check_with_wall_clock_limit(
-    url: str, timeout: float = CLI_CHECK_TIMEOUT_SECONDS
+    url: str, timeout: float = CLI_CHECK_TIMEOUT_SECONDS, allow_local: bool = False
 ) -> CheckResult:
     """Bound the standalone CLI's wait for a single check.
 
@@ -34,7 +34,8 @@ def _run_check_with_wall_clock_limit(
 
     def perform_check():
         try:
-            outcome["result"] = check_url(url, timeout=timeout)
+            extra = {"allow_local": True} if allow_local else {}
+            outcome["result"] = check_url(url, timeout=timeout, **extra)
         except Exception as error:
             outcome["error"] = error
         finally:
@@ -94,9 +95,21 @@ def main() -> int:
     failure (1), and invalid URL syntax supplied by the user (2). A failed
     network check is still written to the report before returning code 1.
     """
+    # Subcommands (`webcheck scan`, `webcheck serve`) are handled by
+    # webcheck.cli before the legacy single-check parser sees them.
+    if sys.argv[1:2] in (["scan"], ["serve"]):
+        from webcheck.cli import main as cli_main
+
+        return cli_main(sys.argv[1:])
+
     # argparse handles --help, missing arguments, and command-line syntax errors.
     parser = argparse.ArgumentParser(
-        description="Check a website and generate a JSON report."
+        description="Check a website and generate a JSON report.",
+        epilog=(
+            "Also available: 'webcheck scan URL' for the full assessment "
+            "(--format text|json|pdf|csv|html) and 'webcheck serve' for the "
+            "local dashboard."
+        ),
     )
     parser.add_argument("url", help="HTTP or HTTPS URL to check")
     parser.add_argument(
@@ -115,6 +128,14 @@ def main() -> int:
             "unless their status codes are listed. May be repeated."
         ),
     )
+    parser.add_argument(
+        "--allow-local",
+        action="store_true",
+        help=(
+            "Permit loopback targets (localhost, 127.0.0.0/8, ::1). "
+            "Without this flag local addresses are rejected by policy."
+        ),
+    )
     args = parser.parse_args()
 
     # Reject malformed input early: no DNS lookup or HTTP request is needed, and
@@ -125,9 +146,13 @@ def main() -> int:
 
     # check_url returns failures (such as timeouts) as result data, allowing the
     # same report format to be written whether the request succeeds or not.
+    # A loopback target without --allow-local is a policy failure inside
+    # check_url: the rejection is still written to the report (exit 1), which
+    # preserves the documented legacy behavior.
     result = _run_check_with_wall_clock_limit(
         args.url,
         timeout=CLI_CHECK_TIMEOUT_SECONDS,
+        allow_local=args.allow_local,
     )
 
     # Preserve legacy behavior unless the caller explicitly enables

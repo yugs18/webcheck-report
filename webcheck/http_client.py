@@ -18,6 +18,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from webcheck.local_target import is_loopback_host, is_loopback_ip
 from webcheck.models import CheckResult
 from webcheck.url_validator import validate_url
 
@@ -223,6 +224,94 @@ def resolve_public_host(host: str, port: int, timeout: float = 10.0):
     return approved_addresses
 
 
+def resolve_loopback(host: str, port: int, timeout: float = 10.0):
+    """Resolve an approved loopback name or literal to pinned local addresses.
+
+    This is the resolver used only when the caller explicitly passed
+    ``allow_local=True``. It enforces two rules that the public resolver does
+    not:
+
+    * the host must be an approved loopback name or literal
+      (``localhost``, ``127.0.0.0/8``, ``::1``), and
+    * **every** address the system resolver returns must itself be loopback.
+      A single non-loopback answer fails the whole lookup closed, which is
+      what defeats DNS-rebinding style answers for ``localhost``.
+
+    Args:
+        host: Already-normalized hostname or IP literal.
+        port: Destination port for the address tuples.
+        timeout: Seconds to wait for the bounded system lookup.
+
+    Returns:
+        ``getaddrinfo``-shaped tuples pinned to loopback addresses.
+
+    Raises:
+        ValueError: If the host is not an approved loopback target or any
+            answer is not loopback.
+        OSError: If the host does not resolve at all.
+        TimeoutError: If the bounded lookup exceeds *timeout*.
+    """
+    if not is_loopback_host(host):
+        raise ValueError("Local scans accept only loopback destinations")
+
+    candidate = host.removesuffix(".").lower()
+    try:
+        literal = ipaddress.ip_address(candidate)
+    except ValueError:
+        literal = None
+
+    if literal is not None:
+        addresses = [
+            (
+                socket.AF_INET6 if literal.version == 6 else socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                (str(literal), port, 0, 0)
+                if literal.version == 6
+                else (str(literal), port),
+            )
+        ]
+        return addresses
+
+    # ``localhost`` goes through the system resolver (which consults the
+    # hosts file per RFC 6761) inside the same bounded slot machinery as
+    # public lookups.
+    raw = _bounded_getaddrinfo(candidate, port, timeout)
+    if not raw:
+        raise OSError("localhost did not resolve to an IP address")
+
+    approved = []
+    for address in raw:
+        if not isinstance(address, tuple) or len(address) != 5:
+            raise ValueError("Malformed DNS result")
+        family, kind, proto, _, sockaddr = address
+        if (
+            family not in (socket.AF_INET, socket.AF_INET6)
+            or kind != socket.SOCK_STREAM
+            or proto != socket.IPPROTO_TCP
+            or not isinstance(sockaddr, tuple)
+            or len(sockaddr) != (2 if family == socket.AF_INET else 4)
+            or sockaddr[1] != port
+            or not isinstance(sockaddr[0], str)
+        ):
+            raise ValueError("Malformed DNS address")
+        if family == socket.AF_INET6 and sockaddr[3] != 0:
+            raise ValueError("Scoped loopback answers are not supported")
+        # Fail closed: one non-loopback answer poisons the whole set.
+        if not is_loopback_ip(sockaddr[0]):
+            raise ValueError("localhost resolved to a non-loopback address")
+        if ipaddress.ip_address(sockaddr[0]).version != (
+            6 if family == socket.AF_INET6 else 4
+        ):
+            raise ValueError("Malformed DNS address")
+        approved.append(address)
+
+    if not approved:
+        raise ValueError("No approved loopback destination addresses")
+    return approved[:4]
+
+
 def connect_to_address(address_info, timeout):
     """Open a TCP socket to one exact address tuple from ``getaddrinfo``.
 
@@ -401,7 +490,9 @@ def _host_authority(host, port, explicit_port):
     return f"{display_host}:{port}" if explicit_port is not None else display_host
 
 
-def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
+def check_url(
+    url: str, timeout: float = 10.0, *, probe=None, allow_local: bool = False
+) -> CheckResult:
     """Send a GET request to a URL while pinning the socket to an approved address.
 
     The function intentionally rejects redirects by returning the redirecting
@@ -418,6 +509,13 @@ def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
             deadline; a slow peer can exceed the budget before the overrun is
             detected. A timed-out system resolver call may continue in a daemon
             thread, with global concurrency bounded by ``_MAX_PENDING_DNS_LOOKUPS``.
+        allow_local: Explicit opt-in for loopback targets (``localhost``,
+            ``127.0.0.0/8``, ``::1``). When false — the default — loopback
+            destinations are rejected by the public address policy exactly as
+            before. When true, loopback names/literals are resolved through
+            :func:`resolve_loopback` (all answers must be loopback) while
+            public targets keep the public policy. This flag never relaxes
+            any other validation and is never inferred from the URL.
 
     Returns:
         A dictionary with the URL, optional status code, response headers, timing,
@@ -460,11 +558,32 @@ def check_url(url: str, timeout: float = 10.0, *, probe=None) -> CheckResult:
     default_port = 443 if scheme == "https" else 80
     port = explicit_port if explicit_port is not None else default_port
 
-    # Resolve the hostname and then filter the answer set down to publicly
-    # routable addresses only. This prevents the request from going to local,
-    # reserved, or otherwise policy-disallowed destinations.
+    # Loopback without the explicit opt-in fails here with an actionable
+    # message (the legacy CLI still writes this failure to its report). When
+    # a probe is supplied it carries the destination policy itself, so this
+    # guard only applies to direct calls without a probe.
+    if probe is None and not allow_local and is_loopback_host(host):
+        return _failure(
+            url,
+            started,
+            "Loopback destination rejected — pass --allow-local (CLI flag) "
+            "to assess local development servers",
+        )
+
+    # Resolve the hostname and then filter the answer set down to approved
+    # addresses only. Public targets — and loopback targets without the
+    # explicit allow_local opt-in — go through the public policy, which
+    # rejects local/reserved/private destinations. With allow_local=True a
+    # loopback target uses the strict loopback resolver instead, where every
+    # answer must be loopback. Either way the connection is pinned to exactly
+    # one approved tuple, so no second lookup can change the destination.
     try:
-        resolver = probe.resolve if probe else resolve_public_host
+        if probe is not None:
+            resolver = probe.resolve
+        elif allow_local and is_loopback_host(host):
+            resolver = resolve_loopback
+        else:
+            resolver = resolve_public_host
         approved_addresses = resolver(
             host,
             port,

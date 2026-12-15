@@ -1,18 +1,24 @@
-name: WebCheck Report CI
+name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Local-mode dashboard settings for the test suites. The secret is generated
+# per run; production deployments must supply their own WEBCHECK_SECRET.
+env:
+  WEBCHECK_LOCAL: "1"
+
 jobs:
-  test:
+  tests:
     name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     strategy:
       fail-fast: false
@@ -21,15 +27,56 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Show Python version
-        run: python --version
+      - name: Install uv (pinned)
+        run: |
+          curl -LsSf https://astral.sh/uv/0.13.15/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run test suite
-        run: python -m unittest discover -s tests -v
+      - name: Generate per-run development secret
+        run: echo "WEBCHECK_SECRET=$(python -c 'import secrets; print(secrets.token_urlsafe(64))')" >> "$GITHUB_ENV"
+
+      - name: Install locked dependencies
+        # Pin uv to the setup-python binary so the matrix interpreter (not a
+        # uv-managed default) is used for both sync and every test run.
+        run: uv sync --frozen --python "$(which python)"
+
+      - name: Unit tests
+        run: uv run --frozen --python "$(which python)" python -m unittest discover -s tests
+
+      - name: Dashboard tests
+        run: uv run --frozen --python "$(which python)" python manage.py test agency
+
+  quality:
+    name: Lint, types, security, audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv (pinned)
+        run: |
+          curl -LsSf https://astral.sh/uv/0.13.15/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install locked dependencies
+        run: uv sync --frozen --python "$(which python)"
+
+      - name: Full verification gate
+        # scripts/verify.sh runs the test suites with coverage (floor 80%),
+        # ruff, mypy, bandit, detect-secrets, pip-audit (strict), migration
+        # drift and deploy checks — the same gate used locally.
+        run: uv run --frozen --python "$(which python)" bash scripts/verify.sh

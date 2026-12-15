@@ -19,4 +19,8 @@ git rev-parse --is-inside-work-tree >/dev/null
 detect-secrets scan --no-verify | python scripts/check_credentials.py
 cache=$(mktemp -d)
 trap 'rm -rf "$cache"' EXIT
-pip-audit --strict --cache-dir "$cache" --local
+# Audit the frozen dependency set from PyPI. --no-emit-project excludes the
+# local package itself (it is not published); every pinned dependency is
+# checked with --strict so audit failures fail the build.
+pip-audit --strict --cache-dir "$cache" \
+  -r <(uv export --frozen --no-emit-project --no-hashes)

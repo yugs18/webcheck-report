@@ -2,6 +2,21 @@
 .env
 .env.*
 !.env.example
+.dev-key
+
+# Databases and private runtime data
+*.sqlite3
+*.sqlite3-*
+*.db
+private/
+mail/
+
+# Personal developer documentation (never published)
+developer-notes/
+
+# Generated reports
+reports/*
+!reports/.gitkeep
 
 # Dependencies
 node_modules/
@@ -12,6 +27,7 @@ venv/
 dist/
 build/
 out/
+*.egg-info/
 
 # Logs
 *.log
@@ -28,6 +44,15 @@ Thumbs.db
 # Python cache
 __pycache__/
 *.py[cod]
+
+# Test and tooling artifacts
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
 
 # Temporary files
 *.tmp

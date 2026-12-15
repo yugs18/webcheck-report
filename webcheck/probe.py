@@ -15,20 +15,27 @@ import dns.exception
 import dns.resolver
 import idna
 
-from .http_client import is_approved_public_ip
+from .http_client import is_approved_public_ip, resolve_loopback
+from .local_target import is_loopback_url, validate_local_url
 from .url_validator import validate_url
 
 LIMIT = 131072
 
 
-def target(url: str) -> str:
+def target(url: str, allow_local: bool = False) -> str:
     if (
-        not validate_url(url)
-        or "#" in url
-        or "?" in url
+        not isinstance(url, str)
+        or not url
         or unicodedata.normalize("NFKC", url) != url
         or not url.isprintable()
     ):
+        raise ValueError("Invalid public URL")
+    # Explicit loopback opt-in: the local grammar allows custom ports and
+    # query strings but only for approved loopback destinations. Without the
+    # flag the public grammar below applies unchanged.
+    if allow_local and is_loopback_url(url):
+        return validate_local_url(url)
+    if not validate_url(url) or "#" in url or "?" in url:
         raise ValueError("Invalid public URL")
     u = urlsplit(url)
     host = (u.hostname or "").removesuffix(".")
@@ -105,12 +112,24 @@ class LimitedResponse(HTTPResponse):
 class Probe:
     response_class = LimitedResponse
 
-    def __init__(self):
+    def __init__(self, local: bool = False):
+        # local=True switches resolution to the strict loopback policy used
+        # for explicitly authorized development-server scans; DNS data is
+        # then marked with dns_mode="loopback" instead of public RR records.
+        self.local = local
         self.data: dict = {"dns": []}
-        self.html = None
-        self.headers = {}
+        self.html: str | None = None
+        self.headers: dict[str, str] = {}
 
     def resolve(self, host: str, port: int, timeout: float):
+        if self.local:
+            start = time.monotonic()
+            try:
+                approved = resolve_loopback(host, port, timeout)
+                self.data["dns_mode"] = "loopback"
+                return approved
+            finally:
+                self.data["dns_seconds"] = round(time.monotonic() - start, 4)
         start = time.monotonic()
         try:
             try:
