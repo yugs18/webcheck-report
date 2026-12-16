@@ -53,7 +53,7 @@ pip install -e .
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv sync --frozen
+uv sync --frozen --no-default-groups
 ```
 
 ## Usage
