@@ -9,6 +9,8 @@ from pathlib import Path
 fixtures = {
     "tests/fixtures/server.key": "31538dc4d5c9b3fcd04e0a3e5152dc03041b3a1d8167467b64e140ec6ed8f922",  # pragma: allowlist secret -- public SHA256 checksum
     "tests/fixtures/wrong-server.key": "2d1362509de82219aea11e7a9bde86695d531d1ad163730e00026d8fc084b6fd",  # pragma: allowlist secret -- public SHA256 checksum
+    "tests/fixtures/local.key": "fd7bde4e01978c2b8888b3f9313b833d12c9e269aaa05705996824344ee7d352",  # pragma: allowlist secret -- public SHA256 checksum
+    "tests/fixtures/expired.key": "9ed7d56a02d10c23edf27c2ba08568c9a40090a739e968fc27e7043a885a3b1f",  # pragma: allowlist secret -- public SHA256 checksum
 }
 
 # Synthetic test literals that deliberately look like credentials: one proves

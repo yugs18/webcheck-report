@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from webcheck.network import (  # type: ignore  #type: ignore
+    LIMIT,
     PinnedHTTPSConnection,
+    Probe,
     _remaining_timeout,
     check_url,
     connect_to_address,
@@ -840,6 +842,10 @@ FIXTURES = Path(__file__).parent / "fixtures"
 CA_CERT = FIXTURES / "ca.crt"
 SERVER_CERT = FIXTURES / "server.crt"
 SERVER_KEY = FIXTURES / "server.key"
+LOCAL_CERT = FIXTURES / "local.crt"
+LOCAL_KEY = FIXTURES / "local.key"
+EXPIRED_CERT = FIXTURES / "expired.crt"
+EXPIRED_KEY = FIXTURES / "expired.key"
 
 
 class QuietHandler(http.server.BaseHTTPRequestHandler):
@@ -960,6 +966,168 @@ class TestHTTPSIntegration(unittest.TestCase):
             "CERTIFICATE_VERIFY_FAILED",
             result["error"],
         )
+
+
+# --- added during final release audit: security edge cases ---
+
+
+class TestSecurityEdgeCases(unittest.TestCase):
+    """Oversized bodies, malformed HTTP responses, expired certificates."""
+
+    def test_oversized_html_body_is_truncated_not_fully_buffered(self):
+        payload = (
+            b"<html><head><title>big</title></head><body>"
+            + b"x" * (LIMIT + 5000)
+            + b"</body></html>"
+        )
+
+        class BigHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), BigHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            probe = Probe(local=True)
+            result = check_url(
+                f"http://127.0.0.1:{server.server_address[1]}/",
+                timeout=5,
+                probe=probe,
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+        self.assertIsNone(result["error"], result["error"])
+        self.assertEqual(result["status_code"], 200)
+        self.assertTrue(probe.data.get("truncated"), probe.data)
+        html = probe.html
+        self.assertIsInstance(html, str)
+        self.assertIsNotNone(html)
+        assert html is not None
+        self.assertLessEqual(len(html), LIMIT)
+
+    def test_garbage_status_line_fails_without_raising(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+
+        def serve_once():
+            conn, _ = listener.accept()
+            try:
+                conn.recv(1024)
+                conn.sendall(b"NOT-HTTP-AT-ALL\r\n\r\n")
+            finally:
+                conn.close()
+                listener.close()
+
+        thread = threading.Thread(target=serve_once, daemon=True)
+        thread.start()
+
+        result = check_url(f"http://127.0.0.1:{port}/", timeout=3, allow_local=True)
+        thread.join(timeout=3)
+
+        self.assertIsNone(result["status_code"])
+        self.assertTrue(result["error"], "expected an error for garbage HTTP")
+
+    def test_invalid_content_length_fails_with_probe(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+
+        def serve_once():
+            conn, _ = listener.accept()
+            try:
+                conn.recv(1024)
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: text/html\r\n"
+                    b"Content-Length: not-a-number\r\n"
+                    b"\r\n"
+                    b"<html></html>"
+                )
+            finally:
+                conn.close()
+                listener.close()
+
+        thread = threading.Thread(target=serve_once, daemon=True)
+        thread.start()
+
+        probe = Probe(local=True)
+        result = check_url(f"http://127.0.0.1:{port}/", timeout=3, probe=probe)
+        thread.join(timeout=3)
+
+        self.assertIsNone(result["status_code"])
+        self.assertTrue(result["error"], "expected an error for invalid length")
+
+    def test_expired_certificate_is_rejected(self):
+        context = ssl.create_default_context(cafile=EXPIRED_CERT)
+        with LocalHTTPSTestServer(EXPIRED_CERT, EXPIRED_KEY) as server:
+            address_info = (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("127.0.0.1", server.port),
+            )
+            with (
+                patch(
+                    "webcheck.network.resolve_public_host",
+                    return_value=[address_info],
+                ),
+                patch(
+                    "webcheck.network.ssl.create_default_context",
+                    return_value=context,
+                ),
+            ):
+                result = check_url(
+                    f"https://example.test:{server.port}/",
+                    timeout=5,
+                )
+
+        self.assertIsNone(result["status_code"])
+        self.assertTrue(result["error"], "expired certificate must fail")
+        self.assertIn("expired", result["error"].lower())
+
+    def test_trusted_loopback_certificate_succeeds(self):
+        """Control case for the local-HTTPS fixture (verification stays on)."""
+        context = ssl.create_default_context(cafile=LOCAL_CERT)
+        with LocalHTTPSTestServer(LOCAL_CERT, LOCAL_KEY) as server:
+            address_info = (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("127.0.0.1", server.port),
+            )
+            with (
+                patch(
+                    "webcheck.network.resolve_public_host",
+                    return_value=[address_info],
+                ),
+                patch(
+                    "webcheck.network.ssl.create_default_context",
+                    return_value=context,
+                ),
+            ):
+                result = check_url(
+                    f"https://example.test:{server.port}/",
+                    timeout=5,
+                )
+
+        self.assertIsNone(result["error"], result["error"])
+        self.assertEqual(result["status_code"], 200)
 
 
 if __name__ == "__main__":

@@ -36,17 +36,13 @@ WebCheck Report is a passive assessment CLI. Its guarantees are:
   parsing and a small pinned dependency set (dnspython, idna, reportlab)
   are used.
 
-## Network configuration
+## Network behavior
 
-WebCheck makes direct outbound HTTP and HTTPS connections.
-
-It deliberately ignores proxy environment variables and connects
-to validated destination addresses directly.
-
-This behavior helps prevent environment-configured proxies from
-changing the destination of an assessment.
-
-Proxy configuration is currently unsupported.
+Connections are made **directly**: proxy environment variables
+(`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`, and friends) are
+ignored by design, so an ambient proxy configuration cannot redirect or
+observe assessment traffic. There is currently no supported way to run
+assessments through a proxy.
 
 ## Known limitations
 

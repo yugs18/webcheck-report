@@ -234,6 +234,13 @@ class PdfReport(unittest.TestCase):
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
         self.assertIn("Action: Restrict script and default sources.", text)
 
+    def test_pdf_labels_and_includes_limitations(self):
+        data = render_pdf(sample_report())
+        reader = PdfReader(BytesIO(data))
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        self.assertIn("ASSESSMENT LIMITATIONS", text)
+        self.assertIn("Not a certification", text)
+
 
 if __name__ == "__main__":
     unittest.main()

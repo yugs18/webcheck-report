@@ -66,6 +66,7 @@ def render(report: dict) -> bytes:
         "   /   ".join(f"{v} {k}" for k, v in report["summary"].items()),
         True,
     )
+    write("ASSESSMENT LIMITATIONS", True)
     write(report["limitations"], color=muted)
     y -= 10
 

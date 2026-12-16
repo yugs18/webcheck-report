@@ -42,7 +42,11 @@ never brute-forces, and never scans ports or crawls.
 
 ## Installation
 
-Requires Python 3.12+ (tested on 3.12, 3.13, and 3.14; developed on Linux).
+Requires Python >=3.12.4 and <3.15 (see `pyproject.toml`). Developed and
+verified on CPython 3.14 (Linux); CI is configured to run the suite on
+3.12, 3.13, and 3.14.
+
+With pip:
 
 ```bash
 python -m venv .venv
@@ -50,11 +54,14 @@ source .venv/bin/activate
 pip install -e .
 ```
 
-Or with [uv](https://docs.astral.sh/uv/):
+With [uv](https://docs.astral.sh/uv/) (runtime dependencies only):
 
 ```bash
 uv sync --frozen --no-default-groups
 ```
+
+Developers who need the lint, type, security, and test tooling use
+`uv sync --frozen` instead (installs the `dev` and `test` groups).
 
 ## Usage
 

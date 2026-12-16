@@ -2,8 +2,10 @@
 redirect SSRF, and the CLI permission matrix."""
 
 import socket
+import ssl
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
@@ -37,7 +39,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def log_message(self, *args):  # keep test output quiet
+    def log_message(self, format, *args):  # keep test output quiet
         pass
 
 
@@ -316,6 +318,7 @@ class LocalAssessment(unittest.TestCase):
 
             def fake_get(url, timeout, probe=None):
                 if url == origin + "/" and next(redirects, None):
+                    assert probe is not None
                     probe.headers["location"] = f"http://127.0.0.1:{server.port + 1}/"
                     return {
                         "url": url,
@@ -352,3 +355,72 @@ class LocalAssessment(unittest.TestCase):
             report = assess("https://example.test/")
         self.assertEqual(report["mode"], "public")
         self.assertNotIn("Loopback target", report["limitations"])
+
+
+# --- added during final release audit: local HTTPS coverage ---
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LOCAL_CERT = FIXTURES / "local.crt"
+LOCAL_KEY = FIXTURES / "local.key"
+
+
+class TestLocalHTTPS(unittest.TestCase):
+    """--allow-local works for HTTPS loopback targets with TLS verification on."""
+
+    def _serve(self):
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile=str(LOCAL_CERT), keyfile=str(LOCAL_KEY))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    def _stop(self, server, thread):
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    def test_local_https_assessment_succeeds_with_flag(self):
+        server, thread = self._serve()
+        try:
+            trusted = ssl.create_default_context(cafile=str(LOCAL_CERT))
+            with patch(
+                "webcheck.network.ssl.create_default_context",
+                return_value=trusted,
+            ):
+                report = assess(
+                    f"https://127.0.0.1:{server.server_address[1]}/",
+                    allow_local=True,
+                )
+        finally:
+            self._stop(server, thread)
+
+        self.assertEqual(report["mode"], "loopback")
+        availability = next(
+            row for row in report["findings"] if row["title"] == "Availability"
+        )
+        self.assertEqual(availability["state"], "pass", availability["evidence"])
+        tls_rows = [
+            row for row in report["findings"] if row["title"].startswith("Verified TLS")
+        ]
+        self.assertTrue(tls_rows, "expected TLS metadata rows")
+        self.assertTrue(report["complete"])
+
+    def test_local_https_verification_not_disabled_by_flag(self):
+        """Self-signed loopback cert must still fail under default trust."""
+        server, thread = self._serve()
+        try:
+            report = assess(
+                f"https://127.0.0.1:{server.server_address[1]}/",
+                allow_local=True,
+            )
+        finally:
+            self._stop(server, thread)
+
+        availability = next(
+            row for row in report["findings"] if row["title"] == "Availability"
+        )
+        self.assertEqual(availability["state"], "fail", availability["evidence"])
+        self.assertIn("TLS certificate verification failed", availability["evidence"])
+        self.assertIsNone(report["score"])

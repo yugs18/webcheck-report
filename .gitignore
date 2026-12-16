@@ -9,14 +9,12 @@
 *.sqlite3-*
 *.db
 private/
-mail/
 
 # Personal developer documentation (never published)
 developer-notes/
 
 # Generated reports
-reports/*
-!reports/.gitkeep
+reports/
 
 # Dependencies
 node_modules/
@@ -61,11 +59,15 @@ htmlcov/
 # Local configuration
 *.local
 
+# TLS test fixtures: ignore generated junk, keep the pinned sources tracked
 /tests/fixtures/*
-
 !/tests/fixtures/README.md
 !/tests/fixtures/ca.crt
 !/tests/fixtures/server.crt
 !/tests/fixtures/server.key
 !/tests/fixtures/wrong-server.crt
 !/tests/fixtures/wrong-server.key
+!/tests/fixtures/local.crt
+!/tests/fixtures/local.key
+!/tests/fixtures/expired.crt
+!/tests/fixtures/expired.key
