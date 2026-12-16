@@ -215,6 +215,61 @@ class HtmlReport(unittest.TestCase):
         # One Low finding in the fixture.
         self.assertIn("1 Low", self.html)
 
+    def test_performance_rendered_once_and_tls_hops_distinguishable(self):
+        report = sample_report()
+        report["findings"] = report["findings"] + [
+            {
+                "id": "performance",
+                "title": "Performance",
+                "category": "Performance",
+                "severity": "Informational",
+                "state": "info",
+                "confidence": "high",
+                "description": "Observed timings.",
+                "evidence": "DNS 0.01s",
+                "impact": "",
+                "remediation": "",
+            },
+            {
+                "id": "verified-tls0",
+                "title": "Verified TLS",
+                "category": "TLS",
+                "severity": "Informational",
+                "state": "pass",
+                "confidence": "high",
+                "description": "Chain accepted.",
+                "evidence": "TLSv1.3 · 60 days left · 2027-02-01 · https://a.test/",
+                "impact": "",
+                "remediation": "",
+            },
+            {
+                "id": "verified-tls1",
+                "title": "Verified TLS",
+                "category": "TLS",
+                "severity": "Informational",
+                "state": "pass",
+                "confidence": "high",
+                "description": "Chain accepted.",
+                "evidence": "TLSv1.3 · 60 days left · 2027-02-01 · https://a.test/next",
+                "impact": "",
+                "remediation": "",
+            },
+        ]
+        html = render_html(report)
+        self.assertEqual(html.count("<h3>Performance</h3>"), 1)
+        self.assertEqual(html.count("<h3>Verified TLS</h3>"), 2)
+        self.assertIn("https://a.test/", html)
+        self.assertIn("https://a.test/next", html)
+        # Two hop cards must not be byte-identical after the title.
+        self.assertNotEqual(
+            html.count("TLSv1.3 · 60 days left · 2027-02-01 · https://a.test/"),
+            html.count("TLSv1.3 · 60 days left · 2027-02-01 · https://a.test/next"),
+        )
+
+    def test_performance_section_omitted_without_performance_findings(self):
+        html = render_html(sample_report())
+        self.assertNotIn("Performance measurements", html)
+
 
 class PdfReport(unittest.TestCase):
     """PDF stays maintainable: valid file, real text extraction."""

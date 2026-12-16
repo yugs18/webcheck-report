@@ -7,6 +7,7 @@ import unittest
 from http.client import HTTPException, HTTPResponse
 from io import BytesIO
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock, patch
 
 import dns.exception
@@ -28,7 +29,7 @@ except ImportError:  # pragma: no cover
         LocalHTTPSTestServer,
     )
 from webcheck.checks.headers import quality
-from webcheck.models import score
+from webcheck.models import safe_error, score
 from webcheck.network import LIMIT, Probe, resolve_public_host, target
 from webcheck.reports.pdf import render
 from webcheck.scanner import assess
@@ -56,7 +57,12 @@ def answer(kind, *ips):
 
 def response(raw):
     r = HTTPResponse(
-        SimpleNamespace(makefile=lambda *args: BytesIO(b"HTTP/1.1 200 OK\r\n" + raw))
+        cast(
+            socket.socket,
+            SimpleNamespace(
+                makefile=lambda *args: BytesIO(b"HTTP/1.1 200 OK\r\n" + raw)
+            ),
+        )
     )
     r.begin()
     return r
@@ -237,7 +243,8 @@ class StrictTests(unittest.TestCase):
         p = Probe()
         p.inspect(response(b"Content-Type: text/html\r\n\r\n" + b"a" * (LIMIT + 100)))
         self.assertTrue(p.data["truncated"])
-        self.assertEqual(len(p.html), LIMIT)
+        self.assertIsInstance(p.html, str)
+        self.assertEqual(len(p.html or ""), LIMIT)
 
     def test_encoded_not_read(self):
         p = Probe()
@@ -327,7 +334,9 @@ class StrictTests(unittest.TestCase):
             + b"b" * 20000
             + b"\r\n\r\n"
         )
-        r = LimitedResponse(SimpleNamespace(makefile=lambda *args: stream))
+        r = LimitedResponse(
+            cast(socket.socket, SimpleNamespace(makefile=lambda *args: stream))
+        )
         with self.assertRaises(HTTPException):
             r.begin()
         self.assertLessEqual(stream.tell(), 32769)
@@ -349,6 +358,7 @@ def sections_flow(
     """Run assess() with a scripted check_url that never touches the network."""
 
     def get(url, timeout, probe=None, **kwargs):
+        assert probe is not None
         probe.html = html
         for key, value in (headers or {}).items():
             probe.headers[key] = value
@@ -510,6 +520,40 @@ class ReportSections(unittest.TestCase):
         self.assertIn("Availability", text)
         self.assertIn("Performance", text)
         self.assertNotIn("/OpenAction", doc.root_object)
+
+
+class TestSafeErrorPrecision(unittest.TestCase):
+    """TLS failure reasons must stay specific enough to act on."""
+
+    def test_eof_during_handshake_is_named(self):
+        message = (
+            "TLS negotiation failed: [SSL: UNEXPECTED_EOF_WHILE_READING] "
+            "EOF occurred in violation of protocol (_ssl.c:1035)"
+        )
+        self.assertEqual(safe_error(message), "TLS connection closed during handshake")
+
+    def test_handshake_timeout_is_not_budget_timeout(self):
+        message = (
+            "Network operation timed out: _ssl.c:1018: "
+            "The handshake operation timed out"
+        )
+        self.assertEqual(safe_error(message), "TLS handshake timed out")
+
+    def test_verify_errors_keep_priority(self):
+        self.assertEqual(
+            safe_error("TLS certificate verification failed: hostname mismatch"),
+            "TLS hostname mismatch",
+        )
+        self.assertEqual(
+            safe_error("TLS certificate verification failed: certificate has expired"),
+            "TLS certificate expired",
+        )
+
+    def test_generic_tls_failure_still_maps(self):
+        self.assertEqual(
+            safe_error("TLS negotiation failed: unexpected record"),
+            "TLS handshake failed",
+        )
 
 
 if __name__ == "__main__":

@@ -863,15 +863,17 @@ class LocalHTTPSTestServer:
     """Run a real HTTPS server on loopback."""
 
     def __init__(self, certfile, keyfile):
-        self.server = http.server.HTTPServer(
-            ("127.0.0.1", 0),
-            QuietHandler,
-        )
-
+        # Load the certificate before binding so a missing fixture fails
+        # without leaking a listening socket.
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(
             certfile=certfile,
             keyfile=keyfile,
+        )
+
+        self.server = http.server.HTTPServer(
+            ("127.0.0.1", 0),
+            QuietHandler,
         )
 
         self.server.socket = server_context.wrap_socket(
@@ -989,7 +991,7 @@ class TestSecurityEdgeCases(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, format, *args):
+            def log_message(self, *args):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), BigHandler)
@@ -1010,11 +1012,8 @@ class TestSecurityEdgeCases(unittest.TestCase):
         self.assertIsNone(result["error"], result["error"])
         self.assertEqual(result["status_code"], 200)
         self.assertTrue(probe.data.get("truncated"), probe.data)
-        html = probe.html
-        self.assertIsInstance(html, str)
-        self.assertIsNotNone(html)
-        assert html is not None
-        self.assertLessEqual(len(html), LIMIT)
+        self.assertIsNotNone(probe.html)
+        self.assertLessEqual(len(probe.html), LIMIT)
 
     def test_garbage_status_line_fails_without_raising(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1034,8 +1033,11 @@ class TestSecurityEdgeCases(unittest.TestCase):
         thread = threading.Thread(target=serve_once, daemon=True)
         thread.start()
 
-        result = check_url(f"http://127.0.0.1:{port}/", timeout=3, allow_local=True)
-        thread.join(timeout=3)
+        try:
+            result = check_url(f"http://127.0.0.1:{port}/", timeout=3, allow_local=True)
+            thread.join(timeout=3)
+        finally:
+            listener.close()
 
         self.assertIsNone(result["status_code"])
         self.assertTrue(result["error"], "expected an error for garbage HTTP")
@@ -1064,9 +1066,12 @@ class TestSecurityEdgeCases(unittest.TestCase):
         thread = threading.Thread(target=serve_once, daemon=True)
         thread.start()
 
-        probe = Probe(local=True)
-        result = check_url(f"http://127.0.0.1:{port}/", timeout=3, probe=probe)
-        thread.join(timeout=3)
+        try:
+            probe = Probe(local=True)
+            result = check_url(f"http://127.0.0.1:{port}/", timeout=3, probe=probe)
+            thread.join(timeout=3)
+        finally:
+            listener.close()
 
         self.assertIsNone(result["status_code"])
         self.assertTrue(result["error"], "expected an error for invalid length")

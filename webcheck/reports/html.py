@@ -203,10 +203,30 @@ counts: {esc(counts_text)}</p>
         used.update(f["id"] for f in rows)
         cards = "".join(_finding_card(f) for f in rows)
         sections_html.append(f"<section><h2>{esc(heading)}</h2>{cards}</section>")
-    leftovers = [f for f in findings if f["id"] not in used]
+    # Performance findings get their own section below; keep them out of
+    # "Other findings" so each finding is rendered exactly once.
+    leftovers = [
+        f
+        for f in findings
+        if f["id"] not in used and f.get("category") != "Performance"
+    ]
     if leftovers:
         cards = "".join(_finding_card(f) for f in leftovers)
         sections_html.append(f"<section><h2>Other findings</h2>{cards}</section>")
+
+    perf_cards = "".join(
+        _finding_card(f)
+        for f in findings
+        if f.get("category") == "Performance"
+    )
+    perf_section = (
+        f"""<section><h2>Performance measurements</h2>
+<p class="muted">Measured from the scanner during this single assessment —
+not browser or field data.</p>
+{perf_cards}</section>"""
+        if perf_cards
+        else ""
+    )
 
     generated = datetime.now(UTC).isoformat(timespec="seconds")
     mode = report.get("mode", "public")
@@ -247,10 +267,7 @@ counts: {esc(counts_text)}</p>
 
 {"".join(sections_html)}
 
-<section><h2>Performance measurements</h2>
-<p class="muted">Measured from the scanner during this single assessment —
-not browser or field data.</p>
-{"".join(_finding_card(f) for f in findings if f.get("category") == "Performance")}</section>
+{perf_section}
 
 <section><h2>Request history</h2>
 <table><tr><th>Status</th><th>Time</th><th>URL</th></tr>

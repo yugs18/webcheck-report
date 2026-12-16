@@ -71,6 +71,14 @@ def _summary_lines(report: dict) -> list[str]:
         https_line = "WARN (certificate expiring soon)"
     elif any(f["title"] == "Verified TLS" for f in tls_rows):
         https_line = "PASS"
+    elif (
+        not available
+        and availability is not None
+        and availability["evidence"].startswith("TLS")
+    ):
+        # The scheme is HTTPS but the handshake never completed: that is a
+        # failed HTTPS assessment, not an absent one.
+        https_line = f"FAIL ({availability['evidence']})"
     elif report.get("final", "").startswith("http:"):
         https_line = "n/a (plain HTTP)"
     else:
@@ -83,12 +91,23 @@ def _summary_lines(report: dict) -> list[str]:
     counts = {sev: sum(f["severity"] == sev for f in findings) for sev in SEVERITIES}
     score = report.get("score")
 
+    if available:
+        status_line = "Assessment completed"
+    elif availability is not None and availability["evidence"].startswith("HTTP "):
+        # The server answered; the assessment could not proceed. Saying
+        # "unavailable" here would be false — the target is reachable.
+        status_line = (
+            f"Assessment completed — target answered {availability['evidence']}"
+        )
+    else:
+        status_line = "Assessment completed — target unavailable"
+
     lines = [
         "WebCheck Report",
         "---------------",
         "",
         f"Target: {report.get('url')}",
-        f"Status: {'Assessment completed' if available else 'Assessment completed — target unavailable'}",
+        status_line,
         "",
         f"Availability: {'PASS' if available else 'FAIL'}"
         + (f" — {availability['evidence']}" if availability else ""),
@@ -203,7 +222,17 @@ def scan_main(argv: list[str]) -> int:
     if available:
         print("Assessment completed successfully.")
         return EXIT_OK
-    print("Assessment finished, but the target was not available.")
+    availability = next(
+        (f for f in report["findings"] if f["title"] == "Availability"), None
+    )
+    if availability is not None and availability["evidence"].startswith("HTTP "):
+        # The target answered; calling it "not available" would be false.
+        print(
+            "Assessment finished; target answered "
+            f"{availability['evidence']} — assessment incomplete."
+        )
+    else:
+        print("Assessment finished, but the target was not available.")
     return EXIT_FAILURE
 
 

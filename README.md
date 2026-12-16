@@ -36,8 +36,8 @@ never brute-forces, and never scans ports or crawls.
 - Redirects are re-validated at every hop; connections are pinned so DNS
   rebinding cannot bypass the policy.
 - Exit codes: `0` assessment saved and target available, `1` target
-  unavailable or report not written, `2` invalid URL, arguments, or policy
-  denial.
+  unavailable, assessment incomplete (for example an HTTP error status), or
+  report not written, `2` invalid URL, arguments, or policy denial.
 - No database, no server, no dashboard — just the CLI.
 
 ## Installation

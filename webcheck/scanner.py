@@ -155,6 +155,9 @@ def assess(
             break
         if "tls" in p.data:
             add_row = tls_row(p.data["tls"], hop)
+            # Distinguish per-hop rows on redirect chains: identical certs
+            # otherwise render as visually indistinguishable cards.
+            add_row.evidence = f"{add_row.evidence} · {current}"
             rows.append(add_row)
         if status not in (301, 302, 303, 307, 308):
             break
@@ -286,6 +289,13 @@ def assess(
             " Loopback target: assessed from this machine only; redirects had to"
             " stay on the same origin and auxiliary files were probed on that"
             " origin alone."
+        )
+
+    if not ok and status is not None and not problem:
+        limitations += (
+            f" Main response was HTTP {status}: header, cookie, and"
+            " page-content checks run only on successful (2xx) responses,"
+            " so they were skipped for this assessment."
         )
 
     emit("Finalizing report")

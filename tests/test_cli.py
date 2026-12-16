@@ -35,7 +35,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 
@@ -297,6 +297,52 @@ class ScanOutputs(unittest.TestCase):
             code, _out, err = run_main("scan", "http://127.0.0.1:9/", "--allow-local")
         self.assertEqual(code, 1)
         self.assertIn("Interrupted", err)
+
+    def test_http_error_status_reported_as_answered_not_unavailable(self):
+        """A 404 proves the target is reachable — wording must say so."""
+        with LocalServer() as server, tempfile.TemporaryDirectory() as tmp:
+            output = str(Path(tmp) / "nf.json")
+            code, out, _err = run_main(
+                "scan",
+                f"http://127.0.0.1:{server.port}/missing",
+                "--allow-local",
+                "--format",
+                "json",
+                "--output",
+                output,
+            )
+            doc = json.loads(Path(output).read_text(encoding="utf-8"))
+        self.assertEqual(code, 1)
+        self.assertIn("target answered HTTP 404", out)
+        self.assertNotIn("target unavailable", out)
+        self.assertIn("2xx", doc["limitations"])
+        self.assertIsNone(doc["score"])
+
+    def test_summary_https_line_fails_when_handshake_failed(self):
+        from webcheck.cli import _summary_lines
+
+        report = {
+            "url": "https://bad.test/",
+            "final": "https://bad.test/",
+            "score": None,
+            "findings": [
+                {
+                    "id": "availability",
+                    "title": "Availability",
+                    "category": "Availability",
+                    "severity": "High",
+                    "state": "fail",
+                    "confidence": "high",
+                    "description": "",
+                    "evidence": "TLS handshake failed",
+                    "impact": "",
+                    "remediation": "",
+                }
+            ],
+        }
+        text = "\n".join(_summary_lines(report))
+        self.assertIn("HTTPS: FAIL (TLS handshake failed)", text)
+        self.assertIn("target unavailable", text)
 
 
 if __name__ == "__main__":

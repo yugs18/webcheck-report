@@ -39,7 +39,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def log_message(self, format, *args):  # keep test output quiet
+    def log_message(self, *args):  # keep test output quiet
         pass
 
 
@@ -318,7 +318,6 @@ class LocalAssessment(unittest.TestCase):
 
             def fake_get(url, timeout, probe=None):
                 if url == origin + "/" and next(redirects, None):
-                    assert probe is not None
                     probe.headers["location"] = f"http://127.0.0.1:{server.port + 1}/"
                     return {
                         "url": url,
@@ -368,9 +367,11 @@ class TestLocalHTTPS(unittest.TestCase):
     """--allow-local works for HTTPS loopback targets with TLS verification on."""
 
     def _serve(self):
-        server = HTTPServer(("127.0.0.1", 0), _Handler)
+        # Load the certificate before binding: a missing fixture must fail
+        # without leaking a listening socket (ResourceWarning in test output).
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certfile=str(LOCAL_CERT), keyfile=str(LOCAL_KEY))
+        server = HTTPServer(("127.0.0.1", 0), _Handler)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -405,6 +406,9 @@ class TestLocalHTTPS(unittest.TestCase):
             row for row in report["findings"] if row["title"].startswith("Verified TLS")
         ]
         self.assertTrue(tls_rows, "expected TLS metadata rows")
+        # Hop evidence must identify the assessed URL so redirect chains do
+        # not render as identical duplicate cards.
+        self.assertIn("https://127.0.0.1", tls_rows[0]["evidence"])
         self.assertTrue(report["complete"])
 
     def test_local_https_verification_not_disabled_by_flag(self):
