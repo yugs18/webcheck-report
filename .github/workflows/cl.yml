@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
     name: Tests (Python ${{ matrix.python-version }})
@@ -32,35 +36,33 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        # Official Astral action pinned to a verified, signed release commit.
-        # The binary is pinned too and its Linux archive checksum is explicit.
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
           checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
           download-from-astral-mirror: false
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install locked dependencies
-        # Pin uv to the setup-python binary so the matrix interpreter (not a
-        # uv-managed default) is used for both sync and every test run.
         run: uv sync --frozen --python "$(which python)"
 
-      - name: Unit tests and coverage (Python ${{ matrix.python-version }})
+      - name: Unit, integration, property, and report tests with coverage
         run: |
           uv run --frozen --python "$(which python)" coverage erase
           uv run --frozen --python "$(which python)" coverage run -m unittest discover -s tests
           uv run --frozen --python "$(which python)" coverage report --fail-under=80
 
-      - name: CLI smoke test
+      - name: CLI smoke tests
         run: |
           uv run --frozen --python "$(which python)" webcheck --version
           uv run --frozen --python "$(which python)" webcheck --help
+          uv run --frozen --python "$(which python)" python -m webcheck --version
           uv run --frozen --python "$(which python)" python -m webcheck --help
 
   quality:
-    name: Quality gates (Python 3.14)
+    name: Quality and package checks (Python 3.14)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -82,14 +84,37 @@ jobs:
           checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
           download-from-astral-mirror: false
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install locked dependencies
         run: uv sync --frozen --python "$(which python)"
 
-      - name: Full verification gate
-        # scripts/verify.sh runs the unit tests with coverage (floor 80%),
-        # ruff lint/format, mypy, bandit, detect-secrets, pip-audit (strict)
-        # and CLI smoke tests — the same gate used locally. pip-audit remains
-        # strict; the current Pillow advisory is reported as a gate failure.
-        run: uv run --frozen --python "$(which python)" sh scripts/verify.sh
+      - name: Build source distribution and wheel
+        run: uv build
+
+      - name: Ruff lint
+        run: uv run --frozen ruff check webcheck tests scripts
+
+      - name: Ruff format check
+        run: >-
+          uv run --frozen ruff format --target-version py312 --check
+          webcheck tests scripts
+
+      - name: Mypy
+        run: uv run --frozen mypy webcheck scripts
+
+      - name: Bandit
+        run: uv run --frozen bandit -r webcheck scripts -ll -q
+
+      - name: Secret scan
+        run: >-
+          uv run --frozen detect-secrets scan --no-verify |
+          uv run --frozen python scripts/check_credentials.py
+
+      - name: Strict dependency audit
+        run: |
+          requirements="$(mktemp)"
+          trap 'rm -f "$requirements"' EXIT
+          uv export --frozen --no-emit-project --no-hashes > "$requirements"
+          uv run --frozen pip-audit --strict -r "$requirements"

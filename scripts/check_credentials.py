@@ -29,7 +29,7 @@ synthetic = {
         "Secret Keyword",
     ): "4601a27eee63bab414cef26a73e34353dc4fe796",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
     (
-        ".github/workflows/ci.yml",
+        ".github/workflows/cl.yml",
         "Hex High Entropy String",
     ): "f8360c1df787c9cf4677055a9b92af017cefe23d",  # pragma: allowlist secret -- public uv release checksum fingerprint
     (
