@@ -28,6 +28,7 @@ except ImportError:  # pragma: no cover
         SERVER_KEY,
         LocalHTTPSTestServer,
     )
+from webcheck.checks.cookies import cookie_row
 from webcheck.checks.headers import quality
 from webcheck.models import safe_error, score
 from webcheck.network import LIMIT, Probe, resolve_public_host, target
@@ -92,6 +93,10 @@ def flow(
 
 
 class StrictTests(unittest.TestCase):
+    def test_assess_rejects_nonpositive_timeout(self):
+        with self.assertRaises(ValueError):
+            assess("https://example.test/", timeout=0)
+
     def test_input_policy(self):
         for host in (
             "localhost",
@@ -192,9 +197,8 @@ class StrictTests(unittest.TestCase):
             answer("AAAA", "2606:4700:4700::1111"),
             answer("A", "127.0.0.1"),
         ]
-        sock.return_value.makefile.return_value = BytesIO(
-            b"HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n"
-        )
+        response_bytes = BytesIO(b"HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n")
+        sock.return_value.recv.side_effect = lambda size: response_bytes.read(size)
         with patch("socket.getaddrinfo", side_effect=AssertionError):
             report = assess("http://example.test")
         sock.return_value.connect.assert_called_once_with((PUBLIC, 80))
@@ -467,6 +471,60 @@ class ReportSections(unittest.TestCase):
         row = [r for r in report["findings"] if r["title"] == "Cookies"][0]
         self.assertEqual(row["state"], "info")
         self.assertIn("not evaluated", row["evidence"])
+
+    def test_cookie_attribute_text_in_name_or_value_is_ignored(self):
+        for raw_cookie in (
+            "httponly=token",
+            "httponly_session=token",
+            "samesite=lax",
+            'session="token; httponly; samesite=lax"',
+        ):
+            with self.subTest(raw_cookie=raw_cookie):
+                row = cookie_row(raw_cookie, "https://example.test/")
+                self.assertIsNotNone(row)
+                self.assertIn("HttpOnly no", row.evidence)
+                self.assertIn("SameSite not set", row.evidence)
+
+    def test_cookie_samesite_values_and_case_insensitivity(self):
+        for value in ("Lax", "Strict", "None"):
+            with self.subTest(value=value):
+                row = cookie_row(f"session=x; SameSite={value}", "http://example.test/")
+                self.assertIn(f"SameSite {value.lower()}", row.evidence)
+
+        row = cookie_row(
+            "session = x ; hTtPoNlY ; sAmEsItE = StRiCt ; sEcUrE",
+            "https://example.test/",
+        )
+        self.assertIn("HttpOnly yes", row.evidence)
+        self.assertIn("SameSite strict", row.evidence)
+        self.assertIn("Secure yes", row.evidence)
+        self.assertEqual(row.state, "pass")
+
+    def test_malformed_cookie_attributes_are_reported_as_malformed(self):
+        row = cookie_row(
+            "session=x; HttpOnly=yes; SameSite=bogus; Secure=yes",
+            "https://example.test/",
+        )
+        self.assertIn("HttpOnly malformed", row.evidence)
+        self.assertIn("SameSite invalid", row.evidence)
+        self.assertIn("Secure malformed", row.evidence)
+        self.assertEqual(row.state, "warning")
+
+    def test_multiple_set_cookie_headers_are_evaluated_independently(self):
+        p = Probe()
+        p.inspect(
+            response(
+                b"Set-Cookie: first=x; HttpOnly; SameSite=Lax; Secure\r\n"
+                b"Set-Cookie: second=y; SameSite=Strict\r\n\r\n"
+            )
+        )
+        self.assertEqual(len(p.set_cookies), 2)
+        row = cookie_row(p.set_cookies, "https://example.test/")
+        self.assertIn("2 cookies", row.evidence)
+        self.assertIn("HttpOnly 1/2", row.evidence)
+        self.assertIn("SameSite 2/2", row.evidence)
+        self.assertIn("Secure 1/2", row.evidence)
+        self.assertEqual(row.state, "warning")
 
     def test_mixed_content_row_only_on_https_with_plain_sources(self):
         html = '<html><head><title>x</title></head><img src="http://cdn.test/a.png"></html>'

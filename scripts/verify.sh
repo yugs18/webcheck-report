@@ -130,6 +130,10 @@ uv run webcheck scan "$url" --allow-local --format pdf \
   --output "$tmp/report.pdf" >/dev/null
 head -c 4 "$tmp/report.pdf" | grep -q '%PDF'
 
+uv run webcheck scan "$url" --allow-local --format sarif \
+  --output "$tmp/report.sarif" >/dev/null
+grep -q '"version": "2.1.0"' "$tmp/report.sarif"
+
 # Localhost is denied without --allow-local (exit 2).
 set +e
 uv run webcheck scan "$url" >/dev/null 2>&1

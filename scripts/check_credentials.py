@@ -13,10 +13,12 @@ fixtures = {
     "tests/fixtures/expired.key": "9ed7d56a02d10c23edf27c2ba08568c9a40090a739e968fc27e7043a885a3b1f",  # pragma: allowlist secret -- public SHA256 checksum
 }
 
-# Synthetic test literals that deliberately look like credentials: one proves
-# the engine rejects userinfo URLs, the other proves cookie values are
-# redacted from reports. Pinned by detect-secrets hashed_secret so any change
-# to a literal — or any new match of these types — fails review.
+# Synthetic test literals that deliberately look like credentials: they prove
+# userinfo URLs are rejected, cookie values are redacted, and the SARIF schema
+# checksum is stable. The workflow's uv archive checksum is also public
+# supply-chain metadata, not a credential. Pin each exception by
+# detect-secrets hashed_secret so any change — or any new match of these types
+# — fails review.
 synthetic = {
     (
         "tests/test_localhost.py",
@@ -26,6 +28,18 @@ synthetic = {
         "tests/test_scanner.py",
         "Secret Keyword",
     ): "4601a27eee63bab414cef26a73e34353dc4fe796",  # pragma: allowlist secret -- reviewed synthetic test literal fingerprint
+    (
+        ".github/workflows/ci.yml",
+        "Hex High Entropy String",
+    ): "f8360c1df787c9cf4677055a9b92af017cefe23d",  # pragma: allowlist secret -- public uv release checksum fingerprint
+    (
+        "tests/test_sarif.py",
+        "Hex High Entropy String",
+    ): "44e7f87d245f44085986b890a0df0fdea0db3661",  # pragma: allowlist secret -- public SARIF schema checksum fingerprint
+    (
+        "tests/test_sarif.py",
+        "Basic Auth Credentials",
+    ): "5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8",  # pragma: allowlist secret -- reviewed synthetic userinfo test literal fingerprint
 }
 
 found = json.load(sys.stdin)["results"]

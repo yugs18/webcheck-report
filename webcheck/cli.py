@@ -28,7 +28,7 @@ _OVERVIEW = """\
 WebCheck Report — authorized website assessment
 
 Usage:
-  webcheck scan URL [--format html|json|pdf] [--output PATH]
+  webcheck scan URL [--format html|json|pdf|sarif] [--output PATH]
                      [--allow-local] [--timeout SECONDS]
   webcheck --help
   webcheck --version

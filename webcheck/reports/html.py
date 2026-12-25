@@ -215,9 +215,7 @@ counts: {esc(counts_text)}</p>
         sections_html.append(f"<section><h2>Other findings</h2>{cards}</section>")
 
     perf_cards = "".join(
-        _finding_card(f)
-        for f in findings
-        if f.get("category") == "Performance"
+        _finding_card(f) for f in findings if f.get("category") == "Performance"
     )
     perf_section = (
         f"""<section><h2>Performance measurements</h2>

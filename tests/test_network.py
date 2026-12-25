@@ -3,6 +3,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from webcheck.network import (  # type: ignore  #type: ignore
     LIMIT,
+    PinnedHTTPConnection,
     PinnedHTTPSConnection,
     Probe,
     _remaining_timeout,
@@ -20,6 +22,7 @@ from webcheck.network import (  # type: ignore  #type: ignore
     resolve_public_host,
     validate_url,  # type: ignore
 )
+from webcheck.scanner import assess
 
 # --- migrated from test_url_validator.py ---
 
@@ -396,8 +399,12 @@ class TestPinnedConnection(unittest.TestCase):
         # handshake still uses the actual hostname for SNI and certificate checks.
         connect_mock.assert_called_once_with(PUBLIC_HTTP, 2.0)
         context.wrap_socket.assert_called_once_with(
-            raw_socket, server_hostname="example.test"
+            raw_socket,
+            server_hostname="example.test",
+            do_handshake_on_connect=False,
         )
+        tls_socket.setblocking.assert_called_once_with(False)
+        tls_socket.do_handshake.assert_called_once_with()
         self.assertIs(connection.sock, tls_socket)
         connection.close()
 
@@ -830,6 +837,162 @@ class TestCheckURL(unittest.TestCase):
             result["error"],
             "DNS resolution failed: Simulated DNS failure",
         )
+
+
+def _run_drip_response(parts, interval, timeout, *, with_probe=False):
+    """Serve one raw HTTP response with optional pauses between byte chunks."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    port = listener.getsockname()[1]
+    accepted = []
+    stop = threading.Event()
+
+    def serve():
+        connection = None
+        try:
+            connection, _ = listener.accept()
+            accepted.append(connection)
+            connection.settimeout(2)
+            request = b""
+            while b"\r\n\r\n" not in request:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    return
+                request += chunk
+            for part in parts:
+                if stop.is_set():
+                    break
+                try:
+                    connection.sendall(part)
+                except OSError:
+                    break
+                if interval and stop.wait(interval):
+                    break
+            try:
+                while connection.recv(4096):
+                    pass
+            except OSError:
+                pass
+        except OSError:
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+            listener.close()
+
+    worker = threading.Thread(target=serve, daemon=True)
+    worker.start()
+    probe = Probe(local=True) if with_probe else None
+    started = time.monotonic()
+    try:
+        result = check_url(
+            f"http://127.0.0.1:{port}/",
+            timeout=timeout,
+            probe=probe,
+            allow_local=probe is None,
+        )
+    finally:
+        elapsed = time.monotonic() - started
+        stop.set()
+        listener.close()
+        if accepted:
+            accepted[0].close()
+        worker.join(timeout=1)
+    return result, probe, elapsed
+
+
+class TestAbsoluteHTTPDeadline(unittest.TestCase):
+    def test_slow_response_headers_obey_absolute_deadline(self):
+        slow_line = b"X-Slow: " + b"x" * 40 + b"\r\n"
+        parts = [
+            b"HTTP/1.1 200 OK\r\n",
+            b"Content-Type: text/plain\r\n",
+            *[bytes((value,)) for value in slow_line],
+            b"\r\n",
+        ]
+        result, _, elapsed = _run_drip_response(parts, 0.04, 0.35)
+        self.assertIsNone(result["status_code"])
+        self.assertIn("deadline exceeded", result["error"].lower())
+        self.assertLess(elapsed, 0.9)
+
+    def test_slow_drip_response_body_cannot_reset_deadline_and_closes_socket(self):
+        body = b"x" * 20
+        parts = [
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 20\r\n\r\n",
+            *[bytes((value,)) for value in body],
+        ]
+        closed_fds = []
+        original_close = PinnedHTTPConnection.close
+
+        def track_close(connection):
+            sock = connection.sock
+            original_close(connection)
+            if sock is not None:
+                closed_fds.append(sock.fileno())
+
+        with patch.object(PinnedHTTPConnection, "close", track_close):
+            result, _, elapsed = _run_drip_response(parts, 0.06, 0.35, with_probe=True)
+
+        self.assertIsNone(result["status_code"])
+        self.assertIn("deadline exceeded", result["error"].lower())
+        self.assertLess(elapsed, 0.9)
+        self.assertEqual(closed_fds, [-1])
+
+    def test_response_finishing_within_deadline_succeeds(self):
+        parts = [
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Type: text/html\r\n"
+            b"Content-Length: 5\r\n\r\nhello"
+        ]
+        result, probe, elapsed = _run_drip_response(parts, 0, 1.0, with_probe=True)
+        self.assertEqual(result["status_code"], 200)
+        self.assertIsNone(result["error"])
+        self.assertEqual(probe.html, "hello")
+        self.assertLess(elapsed, 0.75)
+
+    def test_redirect_hops_share_assessments_original_deadline(self):
+        class RedirectThenDripHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/slow")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
+
+                self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n")
+                for value in b"X-Slow: " + b"x" * 40 + b"\r\n\r\n":
+                    try:
+                        self.request.sendall(bytes((value,)))
+                    except OSError:
+                        return
+                    time.sleep(0.04)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), RedirectThenDripHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        started = time.monotonic()
+        try:
+            report = assess(
+                f"http://127.0.0.1:{server.server_address[1]}/start",
+                allow_local=True,
+                timeout=1.0,
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
+        self.assertEqual(len(report["chain"]), 2)
+        self.assertIsNone(report["chain"][-1]["status"])
+        self.assertLess(elapsed, 1.4)
 
 
 if __name__ == "__main__":

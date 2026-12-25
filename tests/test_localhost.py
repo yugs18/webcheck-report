@@ -295,6 +295,22 @@ class LocalAssessment(unittest.TestCase):
         for hop in report["chain"]:
             self.assertTrue(is_loopback_url(hop["url"]))
 
+    def test_repeated_local_assessments_keep_results_independent(self):
+        with LocalServer() as server:
+            url = f"http://127.0.0.1:{server.port}/"
+            reports = [assess(url, allow_local=True, timeout=5) for _ in range(3)]
+
+        for report in reports:
+            with self.subTest(utc=report["utc"]):
+                self.assertEqual(report["mode"], "loopback")
+                self.assertEqual(len(report["chain"]), 1)
+                self.assertEqual(report["chain"][0]["status"], 200)
+                self.assertEqual(report["dns"]["mode"], "loopback")
+                availability = next(
+                    row for row in report["findings"] if row["title"] == "Availability"
+                )
+                self.assertEqual(availability["state"], "pass")
+
     def test_local_assessment_requires_flag(self):
         with LocalServer() as server:
             with self.assertRaises(ValueError):

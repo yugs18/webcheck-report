@@ -22,6 +22,7 @@ import http.client
 import ipaddress
 import math
 import re
+import select
 import socket
 import ssl
 import threading
@@ -524,6 +525,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, host, port, address_info, timeout=10.0, context=None):
         self._address_info = address_info
         self._tls_context = context or ssl.create_default_context()
+        self._deadline: float | None = None
         super().__init__(host, port, timeout=timeout, context=self._tls_context)
 
     def connect(self):
@@ -532,11 +534,22 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         before = time.perf_counter_ns()
         raw_socket = connect_to_address(self._address_info, self.timeout)
         self.tcp_seconds = (time.perf_counter_ns() - before) / 1e9
+        tls_socket = None
         try:
-            self.sock = self._tls_context.wrap_socket(
-                raw_socket, server_hostname=self.host
+            tls_socket = self._tls_context.wrap_socket(
+                raw_socket,
+                server_hostname=self.host,
+                do_handshake_on_connect=False,
             )
+            deadline = self._deadline
+            if deadline is None:
+                timeout = self.timeout if self.timeout is not None else 10.0
+                deadline = time.monotonic() + timeout
+            _deadline_tls_handshake(tls_socket, deadline)
+            self.sock = tls_socket
         except Exception:
+            if tls_socket is not None:
+                tls_socket.close()
             raw_socket.close()
             self.sock = None
             raise
@@ -548,6 +561,143 @@ def _remaining_timeout(deadline):
     if remaining <= 0:
         raise TimeoutError("Operation deadline exceeded")
     return remaining
+
+
+def _deadline_tls_handshake(sock: ssl.SSLSocket, deadline: float) -> None:
+    """Complete TLS negotiation without allowing repeated reads to reset time."""
+    sock.setblocking(False)
+    while True:
+        remaining = _remaining_timeout(deadline)
+        try:
+            sock.do_handshake()
+            break
+        except ssl.SSLWantReadError:
+            readable, _, _ = select.select([sock], [], [], remaining)
+            if not readable:
+                raise TimeoutError("Operation deadline exceeded") from None
+        except ssl.SSLWantWriteError:
+            _, writable, _ = select.select([], [sock], [], remaining)
+            if not writable:
+                raise TimeoutError("Operation deadline exceeded") from None
+    sock.settimeout(_remaining_timeout(deadline))
+
+
+class _DeadlineReader:
+    """Small socket reader that renews its timeout against one deadline.
+
+    ``socket.makefile()`` can perform multiple underlying reads inside one
+    ``readline()`` or ``read()`` call. A timeout set once on that buffered
+    reader therefore acts as an inactivity timeout. This reader uses recv
+    directly and recomputes the remaining budget before each blocking read.
+    """
+
+    def __init__(self, sock: socket.socket, deadline: float):
+        self._sock = sock
+        self._deadline = deadline
+        self._buffer = bytearray()
+        self._closed = False
+
+    def _receive(self) -> bool:
+        if self._closed:
+            raise ValueError("I/O operation on closed response stream")
+        self._sock.settimeout(_remaining_timeout(self._deadline))
+        try:
+            chunk = self._sock.recv(8192)
+        except socket.timeout as error:
+            if time.monotonic() >= self._deadline:
+                raise TimeoutError("Operation deadline exceeded") from error
+            raise
+        if not chunk:
+            return False
+        self._buffer.extend(chunk)
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        _remaining_timeout(self._deadline)
+        if size == 0:
+            return b""
+        if size < 0:
+            while self._receive():
+                pass
+            size = len(self._buffer)
+        else:
+            while len(self._buffer) < size:
+                if not self._receive():
+                    break
+        result = bytes(self._buffer[:size])
+        del self._buffer[:size]
+        return result
+
+    def readline(self, size: int = -1) -> bytes:
+        _remaining_timeout(self._deadline)
+        if size == 0:
+            return b""
+        while True:
+            newline = self._buffer.find(b"\n")
+            end = newline + 1 if newline >= 0 else None
+            if size >= 0:
+                if end is None or end > size:
+                    end = size if len(self._buffer) >= size else None
+            if end is not None:
+                result = bytes(self._buffer[:end])
+                del self._buffer[:end]
+                return result
+            if not self._receive():
+                result = bytes(self._buffer)
+                self._buffer.clear()
+                return result
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._sock.close()
+
+    def flush(self) -> None:
+        # HTTPResponse.close() calls flush() on its file-like response stream.
+        # The reader has no pending writes to flush.
+        return None
+
+
+class _DeadlineSocket:
+    """Socket facade that applies an absolute deadline to HTTP I/O."""
+
+    def __init__(self, sock: socket.socket, deadline: float):
+        self._sock = sock
+        self._deadline = deadline
+        self._reader: _DeadlineReader | None = None
+
+    def _set_remaining_timeout(self) -> None:
+        self._sock.settimeout(_remaining_timeout(self._deadline))
+
+    def settimeout(self, _timeout: float | None) -> None:
+        # HTTPConnection may set the same timeout before separate writes. Use
+        # the absolute deadline instead of allowing each write a fresh budget.
+        self._set_remaining_timeout()
+
+    def sendall(self, data, flags: int = 0) -> None:
+        self._set_remaining_timeout()
+        try:
+            self._sock.sendall(data, flags)
+        except socket.timeout as error:
+            if time.monotonic() >= self._deadline:
+                raise TimeoutError("Operation deadline exceeded") from error
+            raise
+
+    def makefile(self, mode: str = "r", buffering=None):
+        if mode not in ("rb", "r"):
+            raise ValueError("HTTP response stream must be opened for reading")
+        self._reader = _DeadlineReader(self._sock, self._deadline)
+        return self._reader
+
+    def close(self) -> None:
+        # HTTPConnection closes a close-delimited connection as soon as it
+        # parses the headers. Its response file must retain the socket until
+        # the caller closes or finishes reading that response.
+        if self._reader is None or self._reader._closed:
+            self._sock.close()
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
 
 
 def _format_error(error: BaseException | str) -> str:
@@ -651,6 +801,7 @@ class Probe:
         self.data: dict = {"dns": []}
         self.html: str | None = None
         self.headers: dict[str, str] = {}
+        self.set_cookies: list[str] = []
 
     def resolve(self, host: str, port: int, timeout: float):
         if self.local:
@@ -746,6 +897,8 @@ class Probe:
             raise HTTPException("Malformed response")
         for key, value in pairs:
             key = key.lower()
+            if key == "set-cookie":
+                self.set_cookies.append(value.strip())
             if (
                 "\r" in value
                 or "\n" in value
@@ -969,6 +1122,7 @@ def check_url(
             connection = PinnedHTTPSConnection(
                 host, port, address_info, timeout=remaining, context=tls_context
             )
+            connection._deadline = deadline
         else:
             connection = PinnedHTTPConnection(
                 host, port, address_info, timeout=remaining
@@ -987,6 +1141,10 @@ def check_url(
                     probe.data["tls_seconds"] = round(elapsed - tcp, 5)
             if probe and tls_context:
                 probe.certificate(connection.sock)
+            # Keep HTTP writes and every response read tied to the original
+            # deadline. In particular, getresponse() reads headers before it
+            # returns, so the socket must be wrapped before request().
+            connection.sock = _DeadlineSocket(connection.sock, deadline)
         except ssl.SSLError as error:
             connection.close()
             return _failure(url, started, error)

@@ -1,13 +1,13 @@
 [project]
 name = "webcheck-report"
-version = "3.0.0.dev1"
-description = "Authorized single-page website assessment with detailed HTML, JSON and PDF reports"
+version = "1.0.0"
+description = "Authorized single-page website assessment with HTML, JSON, PDF, and SARIF reports"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12.4,<3.15"
 keywords = ["security", "scanner", "website", "assessment", "tls", "headers", "cli"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
@@ -47,11 +47,13 @@ dev = [
 ]
 test = [
     "coverage>=7.18",
+    "hypothesis>=6.100,<7",
+    "jsonschema>=4.23,<5",
     "pypdf>=7.3.1",
 ]
 
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.uv]

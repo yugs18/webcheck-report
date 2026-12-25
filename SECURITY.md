@@ -27,9 +27,11 @@ WebCheck Report is a passive assessment CLI. Its guarantees are:
   single requested URL plus well-known auxiliary files.
 - **TLS never disabled.** Certificate verification is always on; there is
   no flag to turn it off.
-- **Data minimization.** Cookie values, credentials, and authorization
-  headers are never stored or displayed; evidence is reduced to names,
-  attributes, and sizes. Reports contain only assessment data.
+- **Data minimization.** Embedded URL credentials are rejected and the CLI
+  has no authorization-header option. `Set-Cookie` values are handled in
+  memory while their attributes are parsed, but cookie values are not
+  included in reports. Evidence is reduced to security attributes and
+  measurements.
 - **Bounded requests.** Time budget, response-size cap, redirect limit,
   and safe HTML parsing apply to every response.
 - **No unsafe shell.** User input never reaches a shell; only stdlib

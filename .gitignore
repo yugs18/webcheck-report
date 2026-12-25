@@ -13,8 +13,8 @@ private/
 # Personal developer documentation (never published)
 developer-notes/
 
-# Generated reports
-reports/
+# Generated reports (project root only)
+/reports/
 
 # Dependencies
 node_modules/
@@ -51,6 +51,9 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+.hypothesis/
+.tox/
+pip-wheel-metadata/
 
 # Temporary files
 *.tmp

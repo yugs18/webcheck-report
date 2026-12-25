@@ -1,17 +1,21 @@
 """Report rendering and persistence: JSON schema, HTML layout, PDF output."""
 
 import json
+import re
 import tempfile
 import unittest
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
 from pypdf import PdfReader
 
+from webcheck.reports import write
 from webcheck.reports.html import render as render_html
 from webcheck.reports.json import document, render_bytes, save
 from webcheck.reports.pdf import render as render_pdf
+from webcheck.scanner import assess
 
 
 def sample_report() -> dict:
@@ -79,6 +83,165 @@ def sample_report() -> dict:
     }
 
 
+def generated_report(error: str | None = None) -> dict:
+    """Build a scanner report through the real orchestration with stubbed I/O."""
+    url = "http://example.test/"
+
+    def check_url(request_url, timeout, probe=None, **kwargs):
+        if error is not None:
+            return {
+                "url": request_url,
+                "status_code": None,
+                "headers": {},
+                "elapsed_seconds": 0.01,
+                "error": error,
+            }
+        if request_url == url:
+            probe.html = (
+                "<html lang='en'><head><title>Example</title>"
+                "<meta name='viewport' content='width=device-width'>"
+                "</head><body><h1>Example</h1></body></html>"
+            )
+            probe.headers["content-type"] = "text/html"
+            record = {
+                "type": "A",
+                "name": "example.test.",
+                "ttl": 60,
+                "value": "93.184.216.34",
+            }
+            probe.data.update(
+                {
+                    "dns": [record],
+                    "dns_seconds": 0.01,
+                    "tcp_seconds": 0.02,
+                    "request_to_headers_seconds": 0.03,
+                    "sample_seconds": 0.001,
+                    "sample_bytes": len(probe.html.encode("utf-8")),
+                    "truncated": False,
+                    "response": {
+                        "content-type": "text/html",
+                        "content-length": str(len(probe.html.encode("utf-8"))),
+                    },
+                }
+            )
+            return {
+                "url": request_url,
+                "status_code": 200,
+                "headers": {},
+                "elapsed_seconds": 0.1,
+                "error": None,
+            }
+        return {
+            "url": request_url,
+            "status_code": 404,
+            "headers": {},
+            "elapsed_seconds": 0.01,
+            "error": None,
+        }
+
+    with patch("webcheck.scanner.check_url", side_effect=check_url):
+        return assess(url)
+
+
+def _schema_errors(instance, schema, root, path="$", resolving=()):
+    """Validate the schema keywords used by WebCheck's published schema."""
+    reference = schema.get("$ref")
+    if reference:
+        if reference in resolving:
+            return [f"{path}: recursive schema reference"]
+        target = root
+        for part in reference.removeprefix("#/").split("/"):
+            target = target[part.replace("~1", "/").replace("~0", "~")]
+        return _schema_errors(instance, target, root, path, (*resolving, reference))
+
+    if "oneOf" in schema:
+        matches = sum(
+            not _schema_errors(instance, branch, root, path, resolving)
+            for branch in schema["oneOf"]
+        )
+        if matches != 1:
+            return [f"{path}: expected exactly one matching schema"]
+
+    expected_type = schema.get("type")
+    if expected_type is not None:
+        expected_types = (
+            [expected_type] if isinstance(expected_type, str) else expected_type
+        )
+
+        def matches_type(type_name):
+            if type_name == "object":
+                return isinstance(instance, dict)
+            if type_name == "array":
+                return isinstance(instance, list)
+            if type_name == "string":
+                return isinstance(instance, str)
+            if type_name == "integer":
+                return isinstance(instance, int) and not isinstance(instance, bool)
+            if type_name == "number":
+                return isinstance(instance, (int, float)) and not isinstance(
+                    instance, bool
+                )
+            if type_name == "boolean":
+                return isinstance(instance, bool)
+            if type_name == "null":
+                return instance is None
+            raise AssertionError(f"Unsupported schema type: {type_name}")
+
+        if not any(matches_type(type_name) for type_name in expected_types):
+            return [f"{path}: expected {expected_types}"]
+
+    errors = []
+    if "const" in schema and instance != schema["const"]:
+        errors.append(f"{path}: does not match const")
+    if "enum" in schema and instance not in schema["enum"]:
+        errors.append(f"{path}: does not match enum")
+    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
+        if "minimum" in schema and instance < schema["minimum"]:
+            errors.append(f"{path}: below minimum")
+        if "maximum" in schema and instance > schema["maximum"]:
+            errors.append(f"{path}: above maximum")
+    if isinstance(instance, str):
+        if "maxLength" in schema and len(instance) > schema["maxLength"]:
+            errors.append(f"{path}: above maxLength")
+        if schema.get("format") == "date-time":
+            try:
+                parsed = datetime.fromisoformat(instance.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError
+            except ValueError:
+                errors.append(f"{path}: invalid date-time")
+    if isinstance(instance, dict):
+        for key in schema.get("required", []):
+            if key not in instance:
+                errors.append(f"{path}: missing {key}")
+        properties = schema.get("properties", {})
+        for key, property_schema in properties.items():
+            if key in instance:
+                errors.extend(
+                    _schema_errors(
+                        instance[key], property_schema, root, f"{path}.{key}", resolving
+                    )
+                )
+        additional = schema.get("additionalProperties", True)
+        for key in instance.keys() - properties.keys():
+            if additional is False:
+                errors.append(f"{path}: unexpected property {key}")
+            elif isinstance(additional, dict):
+                errors.extend(
+                    _schema_errors(
+                        instance[key], additional, root, f"{path}.{key}", resolving
+                    )
+                )
+    if isinstance(instance, list) and "items" in schema:
+        for index, item in enumerate(instance):
+            errors.extend(
+                _schema_errors(
+                    item, schema["items"], root, f"{path}[{index}]", resolving
+                )
+            )
+    return errors
+
+
 class JsonPersistence(unittest.TestCase):
     """Atomic JSON writing (migrated from the original report tests)."""
 
@@ -126,8 +289,61 @@ class JsonPersistence(unittest.TestCase):
                 save(report, str(blocker / "report.json"))
 
 
+class AtomicReportWrites(unittest.TestCase):
+    def test_failed_replacement_preserves_existing_html_and_pdf(self):
+        for fmt in ("html", "pdf"):
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as temp_dir:
+                output_path = Path(temp_dir) / f"report.{fmt}"
+                previous_content = b"previous report contents"
+                output_path.write_bytes(previous_content)
+                with patch(
+                    "webcheck.reports.os.replace",
+                    side_effect=OSError("simulated replacement failure"),
+                ):
+                    with self.assertRaisesRegex(
+                        OSError, "simulated replacement failure"
+                    ):
+                        write(fmt, sample_report(), output_path)
+                self.assertEqual(output_path.read_bytes(), previous_content)
+                self.assertEqual(
+                    list(Path(temp_dir).glob(f".{output_path.name}.*.tmp")), []
+                )
+
+
 class JsonSchema(unittest.TestCase):
     """The versioned document carries metadata, findings and measurements."""
+
+    @classmethod
+    def setUpClass(cls):
+        schema_path = (
+            Path(__file__).resolve().parents[1]
+            / "schemas"
+            / "webcheck-report-1.0.schema.json"
+        )
+        cls.schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    def test_generated_success_and_failure_reports_match_json_schema(self):
+        for report in (
+            generated_report(),
+            generated_report("DNS timeout"),
+            sample_report(),
+        ):
+            with self.subTest(score=report["score"]):
+                errors = _schema_errors(document(report), self.schema, self.schema)
+                self.assertEqual(errors, [])
+
+    def test_json_schema_rejects_out_of_range_score(self):
+        report = document(generated_report())
+        report["score"] = 96
+        self.assertTrue(_schema_errors(report, self.schema, self.schema))
+
+    def test_documented_json_example_matches_schema(self):
+        docs_path = Path(__file__).resolve().parents[1] / "docs" / "JSON_SCHEMA.md"
+        docs = docs_path.read_text(encoding="utf-8")
+        match = re.search(r"```json\n(.*?)\n```", docs, flags=re.DOTALL)
+        self.assertIsNotNone(match)
+        example = json.loads(match.group(1))
+        self.assertEqual(_schema_errors(example, self.schema, self.schema), [])
 
     def test_document_structure(self):
         doc = document(sample_report())

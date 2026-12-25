@@ -21,7 +21,14 @@ from .checks.headers import header_rows
 from .checks.html import html_rows, indicators
 from .checks.tls import tls_row, upgrade_row
 from .models import REPORT_SCHEMA, Finding, make_finding, safe_error, score
-from .network import Probe, check_url, is_loopback_url, same_origin, target
+from .network import (
+    Probe,
+    _validate_timeout,
+    check_url,
+    is_loopback_url,
+    same_origin,
+    target,
+)
 
 # Total assessment budget, including redirect hops and auxiliary probes.
 ASSESSMENT_DEADLINE_SECONDS = 20.0
@@ -93,6 +100,8 @@ def assess(
         A report dict (see ``REPORT_SCHEMA`` fields): target metadata,
         redirect chain, findings, score, summary and limitations.
     """
+
+    timeout = _validate_timeout(timeout)
 
     def emit(message: str) -> None:
         if progress is not None:
@@ -216,7 +225,8 @@ def assess(
             )
         )
 
-        cookie = cookie_row(p.headers.get("set-cookie", ""), final)
+        cookie_values = p.set_cookies or p.headers.get("set-cookie", "")
+        cookie = cookie_row(cookie_values, final)
         if cookie is not None:
             rows.append(cookie)
 

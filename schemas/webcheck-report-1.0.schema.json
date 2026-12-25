@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yugs18/webcheck-report/blob/main/schemas/webcheck-report-1.0.schema.json",
+  "title": "WebCheck Report JSON document, version 1.0",
+  "type": "object",
+  "required": [
+    "schema",
+    "tool",
+    "url",
+    "utc",
+    "final",
+    "mode",
+    "coverage",
+    "complete",
+    "observations",
+    "dns",
+    "chain",
+    "score",
+    "findings",
+    "summary",
+    "limitations"
+  ],
+  "properties": {
+    "schema": {
+      "const": "webcheck-report/1.0"
+    },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": {
+          "const": "WebCheck Report"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "url": {
+      "type": "string"
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "final": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": ["public", "loopback"]
+    },
+    "coverage": {
+      "type": "integer",
+      "enum": [0, 50, 100]
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "dns": {
+      "$ref": "#/$defs/dnsSummary"
+    },
+    "chain": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/chainEntry"
+      }
+    },
+    "score": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 95
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["pass", "fail", "warning", "info"],
+      "properties": {
+        "pass": {"type": "integer", "minimum": 0},
+        "fail": {"type": "integer", "minimum": 0},
+        "warning": {"type": "integer", "minimum": 0},
+        "info": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "limitations": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "dnsRecord": {
+      "type": "object",
+      "required": ["type", "name", "ttl", "value"],
+      "properties": {
+        "type": {"enum": ["A", "AAAA", "CNAME"]},
+        "name": {"type": "string"},
+        "ttl": {"type": "integer", "minimum": 0},
+        "value": {"type": "string"}
+      }
+    },
+    "dnsSummary": {
+      "type": "object",
+      "required": ["mode", "seconds", "record_counts", "records"],
+      "properties": {
+        "mode": {"enum": ["public", "loopback"]},
+        "seconds": {
+          "oneOf": [
+            {"type": "number", "minimum": 0},
+            {"type": "null"}
+          ]
+        },
+        "record_counts": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "records": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/dnsRecord"}
+        }
+      }
+    },
+    "chainEntry": {
+      "type": "object",
+      "required": ["url", "status", "seconds", "dns"],
+      "properties": {
+        "url": {"type": "string"},
+        "status": {
+          "oneOf": [
+            {"type": "integer", "minimum": 200, "maximum": 599},
+            {"type": "null"}
+          ]
+        },
+        "seconds": {"type": "number", "minimum": 0},
+        "dns": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/dnsRecord"}
+        },
+        "dns_mode": {"enum": ["public", "loopback"]},
+        "dns_seconds": {"type": "number", "minimum": 0},
+        "tcp_seconds": {"type": "number", "minimum": 0},
+        "tls_seconds": {"type": "number", "minimum": 0},
+        "request_to_headers_seconds": {"type": "number", "minimum": 0},
+        "sample_seconds": {"type": "number", "minimum": 0},
+        "sample_bytes": {"type": "integer", "minimum": 0, "maximum": 131072},
+        "truncated": {"type": "boolean"},
+        "tls": {
+          "type": "object",
+          "required": ["verified", "issuer", "valid_from", "protocol", "expires", "days"],
+          "properties": {
+            "verified": {"const": true},
+            "issuer": {"type": "string"},
+            "valid_from": {"type": "string"},
+            "protocol": {"type": "string"},
+            "expires": {"type": "string"},
+            "days": {"type": "integer"}
+          }
+        },
+        "response": {
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "category",
+        "severity",
+        "state",
+        "confidence",
+        "description",
+        "evidence",
+        "impact",
+        "remediation"
+      ],
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string"},
+        "category": {"type": "string"},
+        "severity": {
+          "enum": ["Critical", "High", "Medium", "Low", "Informational"]
+        },
+        "state": {"enum": ["pass", "fail", "warning", "info"]},
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "description": {"type": "string"},
+        "evidence": {"type": "string"},
+        "impact": {"type": "string"},
+        "remediation": {"type": "string"}
+      }
+    }
+  }
+}
